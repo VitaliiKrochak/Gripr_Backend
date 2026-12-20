@@ -1,4 +1,4 @@
-import { normalizeUkrainianPhone, toE164 } from './ukrainian.phone';
+import { maskPhone, normalizeUkrainianPhone, toE164 } from './ukrainian.phone';
 
 describe('normalizeUkrainianPhone', () => {
   it.each([
@@ -15,6 +15,11 @@ describe('normalizeUkrainianPhone', () => {
       expect(normalizeUkrainianPhone(input)).toBeNull();
     },
   );
+
+  it('masks all but the country code and the last two digits', () => {
+    expect(maskPhone('380501112233')).toBe('380*******33');
+    expect(maskPhone('38050')).toBe('***');
+  });
 
   it('formats E.164', () => {
     expect(toE164('380501234567')).toBe('+380501234567');

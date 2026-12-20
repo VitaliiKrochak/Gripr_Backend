@@ -336,7 +336,12 @@ others):
   `fitsPrinter` per item, and the `estimate`.
 - `PATCH /:id`: `comment`, `rightsConfirmed`, and `items` (replaces all
   items); `409` outside `draft` and `changes_requested`.
-- `POST /:id/submit`, `POST /:id/cancel`.
+- `POST /:id/submit` with an optional contact (`contactMethod`,
+  `contactValue`, `contactPhone`; see
+  [preferred contact](customers.md#preferred-contact)). Sending again without
+  one keeps the saved contact. [Guests](customers.md#guests) must send
+  `contactPhone` (`400` without it); staff see `customer.isGuest`.
+- `POST /:id/cancel`.
 - `POST /:id/cart`: `confirmed` to `in_cart`; `DELETE /:id/cart` takes it
   out again.
 

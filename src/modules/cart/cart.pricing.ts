@@ -1,12 +1,13 @@
 import {
   applySetDiscounts,
   combineProductionDays,
-  ConfigurableProduct,
   Configuration,
   configureProduct,
   ConfigurationError,
   ProductSet,
 } from '../catalog/product.configuration';
+import { applyStock } from '../catalog/product.stock';
+import type { StockedProduct } from '../catalog/product.stock';
 
 export interface CartLineInput {
   id: string;
@@ -16,10 +17,8 @@ export interface CartLineInput {
   quantity: number;
 }
 
-export interface CartProduct extends ConfigurableProduct {
+export interface CartProduct extends StockedProduct {
   id: string;
-  availability: 'in_stock' | 'made_to_order';
-  stockQuantity: number;
 }
 
 export interface PricedCartLine<P extends CartProduct = CartProduct> {
@@ -28,6 +27,8 @@ export interface PricedCartLine<P extends CartProduct = CartProduct> {
   configuration: Configuration | null;
   unavailableReason: string | null;
   fromStock: boolean;
+  /** Stock row of a line taken from ready pieces. */
+  stockId: string | null;
   unitPrice: number;
   discount: number;
   lineTotal: number;
@@ -46,21 +47,15 @@ export interface PricedCart<P extends CartProduct = CartProduct> {
 /**
  * Prices cart lines against the current catalog. Lines that can no longer be
  * bought stay in the result with `unavailableReason` and are excluded from
- * totals.
+ * totals. Ready pieces go to the lines in the given order; a line is never
+ * split between stock and production.
  */
 export function priceCart<P extends CartProduct>(
   inputs: CartLineInput[],
   products: Map<string, P>,
   sets: ProductSet[],
 ): PricedCart<P> {
-  const requestedStock = new Map<string, number>();
-
-  for (const input of inputs) {
-    requestedStock.set(
-      input.productId,
-      (requestedStock.get(input.productId) ?? 0) + input.quantity,
-    );
-  }
+  const reserved = new Map<string, number>();
 
   const lines = inputs.map((input): PricedCartLine<P> => {
     const product = products.get(input.productId) ?? null;
@@ -68,7 +63,8 @@ export function priceCart<P extends CartProduct>(
       input,
       product,
       configuration: null,
-      fromStock: product?.availability === 'in_stock',
+      fromStock: false,
+      stockId: null,
       unitPrice: 0,
       discount: 0,
       lineTotal: 0,
@@ -78,16 +74,6 @@ export function priceCart<P extends CartProduct>(
       return { ...base, unavailableReason: 'Product is no longer available' };
     }
 
-    if (
-      product.availability === 'in_stock' &&
-      requestedStock.get(product.id)! > product.stockQuantity
-    ) {
-      return {
-        ...base,
-        unavailableReason: `Only ${product.stockQuantity} left in stock`,
-      };
-    }
-
     try {
       const configuration = configureProduct(
         product,
@@ -95,9 +81,38 @@ export function priceCart<P extends CartProduct>(
         input.engravingText,
       );
 
+      const stock = applyStock(
+        product,
+        configuration,
+        input.quantity,
+        reserved,
+      );
+
+      if (!stock.canOrder) {
+        return {
+          ...base,
+          unavailableReason: stock.available
+            ? `Only ${stock.available} left in stock`
+            : 'This choice is out of stock',
+        };
+      }
+
+      if (stock.stockId) {
+        reserved.set(
+          stock.stockId,
+          (reserved.get(stock.stockId) ?? 0) + input.quantity,
+        );
+      }
+
       return {
         ...base,
-        configuration,
+        configuration: {
+          ...configuration,
+          productionDaysMin: stock.productionDaysMin,
+          productionDaysMax: stock.productionDaysMax,
+        },
+        fromStock: stock.fromStock,
+        stockId: stock.stockId,
         unavailableReason: null,
         unitPrice: configuration.unitPrice,
       };

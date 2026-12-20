@@ -111,6 +111,8 @@ describe('Open-license designs (e2e)', () => {
       Promise.resolve({
         publicId: `${folder}/copied`,
         url: `https://res.cloudinary.com/demo-cloud/image/upload/${folder}/copied.jpg`,
+        width: 1200,
+        height: 900,
       }),
     ),
   };
@@ -448,7 +450,14 @@ describe('Open-license designs (e2e)', () => {
         type: 'ring',
         status: 'draft',
         basePrice: 0,
-        images: [{ publicId: 'jewelry/products/copied', alt: 'Dragon Ring' }],
+        images: [
+          {
+            publicId: 'jewelry/products/copied',
+            alt: 'Dragon Ring',
+            width: 1200,
+            height: 900,
+          },
+        ],
         designCredit: {
           title: 'Dragon Ring',
           author: 'Maker',

@@ -20,7 +20,8 @@
     "test:e2e": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js --config ./test/jest.e2e.json",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:seed": "npm run build && node dist/integrations/database/database.seed.command.js"
+    "db:seed": "npm run build && node dist/integrations/database/database.seed.command.js",
+    "db:image-sizes": "npm run build && node dist/integrations/database/database.image.sizes.command.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

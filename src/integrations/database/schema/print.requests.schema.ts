@@ -13,7 +13,7 @@ import type {
   PrintOverrides,
 } from '../../../modules/prints/print.pricing';
 import type { PrintBase } from '../../../modules/prints/print.settings';
-import { appSchema, timestamps } from './common.schema';
+import { appSchema, contactColumns, timestamps } from './common.schema';
 import { customers } from './customers.schema';
 import { orders } from './orders.schema';
 import { printFiles } from './print.files.schema';
@@ -61,6 +61,8 @@ export const printRequests = appSchema.table(
     orderId: uuid('order_id').references(() => orders.id, {
       onDelete: 'set null',
     }),
+    ...contactColumns,
+    contactPhone: text('contact_phone'),
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
     ...timestamps,
   },

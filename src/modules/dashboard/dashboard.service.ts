@@ -1,21 +1,27 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, count, eq, lte, sql } from 'drizzle-orm';
+import { and, asc, count, eq, lte, sql } from 'drizzle-orm';
 import { DATABASE } from '../../integrations/database/database.client';
 import type { Database } from '../../integrations/database/database.client';
 import {
   customers,
   customRequests,
+  optionGroups,
+  optionValues,
   ORDER_STATUSES,
   orders,
   payments,
   products,
+  productStock,
 } from '../../integrations/database/database.schema';
 import type {
   OrderStatus,
   Store,
 } from '../../integrations/database/database.schema';
+import { qualified } from '../../integrations/database/database.sql';
+import { totalStock } from '../catalog/product.stock.query';
 import type { DashboardSummaryDto } from './dashboard.dto';
 
+const LOW_STOCK_ROWS = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
@@ -31,6 +37,7 @@ export class DashboardService {
       [{ newCustomRequests }],
       [{ publishedProducts }],
       [{ lowStockProducts }],
+      lowStock,
       [{ customerCount }],
     ] = await Promise.all([
       this.db
@@ -69,10 +76,33 @@ export class DashboardService {
             eq(products.store, store),
             eq(products.status, 'published'),
             eq(products.availability, 'in_stock'),
-            lte(products.stockQuantity, 1),
+            lte(totalStock, 1),
           ),
         ),
-      this.db.select({ customerCount: count() }).from(customers),
+      this.db
+        .select({
+          productId: products.id,
+          productName: products.name,
+          options: sql<
+            string[]
+          >`coalesce((select json_agg(${qualified(optionValues.label)} order by ${qualified(optionGroups.sortOrder)}) from ${optionValues} inner join ${optionGroups} on ${qualified(optionGroups.id)} = ${qualified(optionValues.groupId)} where ${qualified(optionValues.id)} = any(${qualified(productStock.optionValueIds)})), '[]'::json)`,
+          quantity: productStock.quantity,
+        })
+        .from(productStock)
+        .innerJoin(products, eq(products.id, productStock.productId))
+        .where(
+          and(
+            eq(products.store, store),
+            eq(products.status, 'published'),
+            lte(productStock.quantity, 1),
+          ),
+        )
+        .orderBy(asc(productStock.quantity), asc(products.name))
+        .limit(LOW_STOCK_ROWS),
+      this.db
+        .select({ customerCount: count() })
+        .from(customers)
+        .where(eq(customers.isGuest, false)),
     ]);
 
     const ordersByStatus = Object.fromEntries(
@@ -89,6 +119,7 @@ export class DashboardService {
       newCustomRequests,
       publishedProducts,
       lowStockProducts,
+      lowStock,
       customers: customerCount,
     };
   }

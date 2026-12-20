@@ -17,10 +17,12 @@ import {
 import {
   JEWELRY_PRODUCT_TYPES,
   SPECIFICATION_MODES,
+  STONE_CUTS,
 } from '../../integrations/database/database.schema';
 import type {
   JewelryProductType,
   SpecificationMode,
+  StoneCut,
 } from '../../integrations/database/database.schema';
 
 /** A choice from reference data; `name` is kept as a snapshot. */
@@ -50,6 +52,11 @@ export class SpecificationStoneDto {
   @IsString()
   @MaxLength(150)
   name: string;
+
+  @ApiProperty({ enum: STONE_CUTS, required: false, nullable: true })
+  @IsOptional()
+  @IsIn(STONE_CUTS)
+  cut?: StoneCut | null;
 
   @IsOptional()
   @IsNumber()

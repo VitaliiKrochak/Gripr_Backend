@@ -72,8 +72,9 @@ specification rows, collection, tags (`tagIds` replaces all tags), flags
 (`isHot`, `isNew`, `isFeatured`), `basePrice` (the manufacturing price) in
 kopiykas, `weightGrams`, `widthMm`, `heightMm`, production time
 (`productionDaysMin/Max`), `availability` (`in_stock` or `made_to_order`),
-`stockQuantity`, sort order, SEO fields, and `status`. Admin responses also
-include the computed `priceFrom`.
+`stock` (see [ready pieces](#ready-pieces)), sort order, SEO fields, and
+`status`. Admin responses also include the computed `priceFrom` and
+`stockQuantity`, the number of ready pieces over all choices.
 
 The type decides the product's store (`product.stores.ts`):
 
@@ -106,7 +107,10 @@ state in one request, in one transaction:
   `quantity`, and `unitPrice` (per stone, kopiykas), plus the calculator
   inputs `purchasePrice`, `settingType`, `cut`, and `settingCost`.
 - `optionGroups`: groups with their `values`.
-- `images`: images with `publicId`, `url`, `alt`, and `optionValueId`.
+- `images`: images with `publicId`, `url`, `alt`, `width`, `height`, and
+  `optionValueId`.
+- `stock`: ready pieces with `optionValueIds` and `quantity`; rows are matched
+  by their choice, not by `id`.
 
 Each list, when sent, replaces the current rows: rows with a known `id` are
 updated, rows without one (or with a new client-generated UUID, which lets an
@@ -117,9 +121,31 @@ be left empty; they are derived from the kind, product type, and referenced
 metal, stone, size, or finishing option (for example "Довжина" and "45 см"
 for chains).
 
-For `in_stock` products, `stockQuantity` limits how many can be ordered and is
-reserved at checkout. Set their production days to the time needed to prepare
-and ship a ready piece.
+### Ready pieces
+
+Table `product_stock`: one row per product and choice, with a quantity. A
+choice is one value of every required option group and, when the piece has
+them, values of optional groups; engraving is never part of it, because it is
+added later. A product without options has one row with an empty list.
+
+- `availability: "in_stock"` means the product is sold only while a ready piece
+  of the choice exists; `"made_to_order"` can also be made. Both can have
+  ready pieces.
+- A choice is ready while it has pieces and all its values are available. Such
+  a piece needs no production time, only that of the engraving.
+- Sending `stock` replaces the list; omit it to leave it unchanged. Values
+  created in the same request can be used by their client-generated ids. An
+  incomplete or repeated choice, engraving, or a value of another product
+  answers `400`.
+- Quantities are absolute: a form opened before a sale would overwrite it, so
+  editors send `stock` only when staff changed it.
+- Changing options so that existing pieces no longer fit (removing a used
+  value or group, adding a required group) answers `409` until the stock is
+  updated; empty rows are removed. Making a value unavailable only hides its
+  pieces.
+
+The rules live in `product.stock.ts`, with their SQL twin for lists in
+`product.stock.query.ts`.
 
 No product can be published while its `priceFrom` is 0: creating or updating
 a published product answers `409` after repricing. This covers manual prices
@@ -138,6 +164,12 @@ calculator cannot price yet (no printer or no active resin).
 Images are uploaded to the `products` media folder first. An image can be
 linked to an option value (for example the white-gold variant) with
 `optionValueId`.
+
+`width` and `height` are the pixels of the original from the Cloudinary answer
+(1 to 20 000, both or neither, `400` otherwise). Saving an image without them
+keeps the stored sizes while its `publicId` stays the same. Photos uploaded
+before the sizes were stored have `null`; `npm run db:image-sizes` fills them
+in from the Cloudinary Admin API and can be run again.
 
 ### Configurator options
 

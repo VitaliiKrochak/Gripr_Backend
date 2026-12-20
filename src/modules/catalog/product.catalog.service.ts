@@ -19,6 +19,7 @@ import type { ProductSet } from './product.configuration';
 import { defaultProductOrder, ownProductsFirst } from './product.order';
 import { printContextFor, withPrintPricing } from '../prints/print.context';
 import { PRICING_RELATIONS } from './product.pricing';
+import { hasReadyStock } from './product.stock.query';
 import { loadProductDetails } from './products.service';
 
 export const isPublished = eq(products.status, 'published');
@@ -115,6 +116,7 @@ export class ProductCatalogService {
           limit: 1,
           columns: { url: true },
         },
+        stock: { columns: { id: true, optionValueIds: true, quantity: true } },
         ...PRICING_RELATIONS,
       },
     });
@@ -177,7 +179,7 @@ export class ProductCatalogService {
       productionDaysMin: products.productionDaysMin,
       productionDaysMax: products.productionDaysMax,
       availability: products.availability,
-      inStock: sql<boolean>`(${products.availability} = 'in_stock' and ${products.stockQuantity} > 0)`,
+      inStock: hasReadyStock(),
       isHot: products.isHot,
       isNew: products.isNew,
       isFeatured: products.isFeatured,

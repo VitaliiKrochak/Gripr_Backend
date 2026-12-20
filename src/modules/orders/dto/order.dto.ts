@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import {
+  CONTACT_METHODS,
   MODEL_DELIVERABLES,
   ORDER_ITEM_KINDS,
   ORDER_KINDS,
@@ -12,6 +13,7 @@ import {
   STORES,
 } from '../../../integrations/database/database.schema';
 import type {
+  ContactMethod,
   ModelDeliverable,
   OrderItemKind,
   OrderKind,
@@ -24,6 +26,7 @@ import type {
 } from '../../../integrations/database/database.schema';
 import { ImageDto } from '../../catalog/dto/collection.dto';
 import { SelectedOptionDto } from '../../storefront/storefront.dto';
+import { ContactDto } from '../../../shared/contact/contact.dto';
 import { JewelrySpecificationDto } from '../../../shared/specification/jewelry.specification.dto';
 import type { NextPayment } from '../order.balance';
 import { REVISION_KINDS } from '../order.modeling';
@@ -80,6 +83,8 @@ export class OrderItemDto {
 }
 
 export class AdminOrderItemDto extends OrderItemDto {
+  /** Stock row of a ready piece; `null` when made to order or deleted. */
+  productStockId: string | null;
   declare productionSteps: AdminProductionStepDto[];
 }
 
@@ -107,8 +112,7 @@ export class AdminOrderPaymentDto extends OrderPaymentDto {
   /** The store account that receives the money. */
   @ApiProperty({ enum: STORES })
   merchant: Store;
-  /** 
-ull for manual payments. */
+  /** `null` for manual payments. */
   @ApiProperty({ enum: PAYMENT_PROVIDERS, nullable: true })
   provider: PaymentProvider | null;
   providerPaymentId: string | null;
@@ -179,7 +183,7 @@ export class OrderModelingDto {
   license: string | null;
 }
 
-export class OrderDto {
+export class OrderDto extends ContactDto {
   id: string;
   @ApiProperty({ enum: STORES })
   store: Store;
@@ -234,6 +238,8 @@ export class AdminOrderCustomerDto {
   phone: string | null;
   firstName: string | null;
   lastName: string | null;
+  /** Ordering without an account; `contactPhone` is not verified. */
+  isGuest: boolean;
 }
 
 export class AdminOrderDto extends OrderDto {
@@ -257,6 +263,13 @@ export class ModelRevisionDto {
   kind: RevisionKind;
 }
 
+export class ClaimOrderDto {
+  /** Order number or reference, e.g. `1042` or `GR-1042`. */
+  @IsString()
+  @MaxLength(20)
+  number: string;
+}
+
 export class ModelChangesDto {
   /** What should change in the 3D model. */
   @IsString()
@@ -268,6 +281,10 @@ export class ModelChangesDto {
 export class AdminOrderListItemDto extends OrderSummaryDto {
   contactName: string;
   contactPhone: string;
+  @ApiProperty({ enum: CONTACT_METHODS, nullable: true })
+  contactMethod: ContactMethod | null;
+  contactValue: string | null;
+  isGuest: boolean;
 }
 
 export class AdminOrderPageDto {

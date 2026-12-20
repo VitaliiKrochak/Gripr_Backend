@@ -12,11 +12,13 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   lte,
   or,
   sql,
 } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { DATABASE } from '../../integrations/database/database.client';
 import type { Database } from '../../integrations/database/database.client';
 import {
@@ -26,6 +28,7 @@ import {
   optionGroups,
   optionValues,
   products,
+  productStones,
   productTags,
   tags,
 } from '../../integrations/database/database.schema';
@@ -57,6 +60,8 @@ import {
   loadProductDetails,
   type ProductDetails,
 } from '../catalog/products.service';
+import { applyStock, readySelections } from '../catalog/product.stock';
+import { hasReadyStock, readyChoice } from '../catalog/product.stock.query';
 import { STORE_PRODUCT_TYPES } from '../catalog/product.stores';
 import { ReferenceDataService } from '../catalog/reference.data.service';
 import { rankRecommendations } from './recommendations';
@@ -77,6 +82,7 @@ type PricedDetails = PrintPriced<ProductDetails>;
 
 const HOME_SECTION_SIZE = 8;
 const RECOMMENDATION_CANDIDATES = 500;
+const isRing = eq(products.type, 'ring');
 const publishedCollection = eq(collections.status, 'published');
 
 @Injectable()
@@ -162,7 +168,7 @@ export class StorefrontService {
 
   private price(product: PricedDetails, dto: QuoteRequestDto): QuoteDto {
     try {
-      return configureProduct(
+      return quoteOf(
         this.availableOnly(product),
         dto.optionValueIds,
         dto.engravingText,
@@ -260,35 +266,103 @@ export class StorefrontService {
     };
   }
 
+  /** Only values that find at least one product with `productFilters`. */
   async filters(store: Store): Promise<StorefrontFiltersDto> {
     const inStore = and(isPublished, eq(products.store, store));
-    const [tagList, metalList, gemstoneList, collectionList, [range], types] =
-      await Promise.all([
-        this.referenceData.listTags(store),
-        store === 'gripr' ? this.referenceData.listMetals(true) : [],
-        store === 'gripr' ? this.referenceData.listGemstones(true) : [],
-        this.db
-          .select({
-            slug: collections.slug,
-            name: collections.name,
-            isSet: collections.isSet,
-            setDiscountPercent: collections.setDiscountPercent,
-          })
-          .from(collections)
-          .where(and(publishedCollection, eq(collections.store, store)))
-          .orderBy(asc(collections.sortOrder), asc(collections.name)),
-        this.db
-          .select({
-            min: sql<number>`coalesce(min(${products.priceFrom}), 0)::int`,
-            max: sql<number>`coalesce(max(${products.priceFrom}), 0)::int`,
-          })
-          .from(products)
-          .where(inStore),
-        this.db
-          .selectDistinct({ type: products.type })
-          .from(products)
-          .where(inStore),
-      ]);
+    const offered = <C extends AnyPgColumn>(column: C) =>
+      this.db
+        .select({ id: column })
+        .from(optionValues)
+        .innerJoin(optionGroups, eq(optionGroups.id, optionValues.groupId))
+        .innerJoin(products, eq(products.id, optionGroups.productId))
+        .where(and(inStore, eq(optionValues.isAvailable, true)));
+    const [
+      tagList,
+      metalList,
+      gemstoneList,
+      collectionList,
+      [range],
+      types,
+      sizes,
+    ] = await Promise.all([
+      this.referenceData.listTags(
+        store,
+        inArray(
+          tags.id,
+          this.db
+            .select({ id: productTags.tagId })
+            .from(productTags)
+            .innerJoin(products, eq(products.id, productTags.productId))
+            .where(inStore),
+        ),
+      ),
+      this.referenceData.listMetals(
+        true,
+        inArray(metals.id, offered(optionValues.metalId)),
+      ),
+      this.referenceData.listGemstones(
+        true,
+        or(
+          inArray(gemstones.id, offered(optionValues.gemstoneId)),
+          inArray(
+            gemstones.id,
+            this.db
+              .select({ id: productStones.gemstoneId })
+              .from(productStones)
+              .innerJoin(products, eq(products.id, productStones.productId))
+              .where(inStore),
+          ),
+        ),
+      ),
+      this.db
+        .select({
+          slug: collections.slug,
+          name: collections.name,
+          isSet: collections.isSet,
+          setDiscountPercent: collections.setDiscountPercent,
+        })
+        .from(collections)
+        .where(
+          and(
+            publishedCollection,
+            eq(collections.store, store),
+            inArray(
+              collections.id,
+              this.db
+                .select({ id: products.collectionId })
+                .from(products)
+                .where(inStore),
+            ),
+          ),
+        )
+        .orderBy(asc(collections.sortOrder), asc(collections.name)),
+      this.db
+        .select({
+          min: sql<number>`coalesce(min(${products.priceFrom}), 0)::int`,
+          max: sql<number>`coalesce(max(${products.priceFrom}), 0)::int`,
+        })
+        .from(products)
+        .where(inStore),
+      this.db
+        .selectDistinct({ type: products.type })
+        .from(products)
+        .where(inStore),
+      this.db
+        .selectDistinct({ size: optionValues.sizeValue })
+        .from(optionValues)
+        .innerJoin(optionGroups, eq(optionGroups.id, optionValues.groupId))
+        .innerJoin(products, eq(products.id, optionGroups.productId))
+        .where(
+          and(
+            inStore,
+            isRing,
+            eq(optionGroups.kind, 'size'),
+            eq(optionValues.isAvailable, true),
+            isNotNull(optionValues.sizeValue),
+          ),
+        )
+        .orderBy(asc(optionValues.sizeValue)),
+    ]);
     const present = new Set(types.map((row) => row.type));
 
     return {
@@ -298,6 +372,7 @@ export class StorefrontService {
       gemstones: gemstoneList,
       collections: collectionList,
       priceRange: range,
+      ringSizes: sizes.map((row) => row.size!),
     };
   }
 
@@ -381,10 +456,11 @@ export class StorefrontService {
   private toStorefrontProduct(details: PricedDetails): StorefrontProductDto {
     const product = this.availableOnly(details);
     const perSelection = product.selectionPrice !== undefined;
+    const ready = readySelections(product);
     let defaultQuote: QuoteDto | null = null;
 
     try {
-      defaultQuote = configureProduct(product, defaultSelection(product));
+      defaultQuote = quoteOf(product, defaultSelection(product));
     } catch {
       defaultQuote = null;
     }
@@ -403,7 +479,8 @@ export class StorefrontService {
       specifications: product.specifications,
       characteristics: this.characteristics(product, defaultQuote),
       availability: product.availability,
-      inStock: product.availability === 'in_stock' && product.stockQuantity > 0,
+      inStock: ready.length > 0,
+      readySelections: ready,
       isHot: product.isHot,
       isNew: product.isNew,
       isFeatured: product.isFeatured,
@@ -427,6 +504,8 @@ export class StorefrontService {
         id: image.id,
         url: image.url,
         alt: image.alt,
+        width: image.width,
+        height: image.height,
         optionValueId: image.optionValueId,
       })),
       optionGroups: product.optionGroups
@@ -546,14 +625,21 @@ export class StorefrontService {
 
     if (query.gemstones?.length) {
       conditions.push(
-        this.hasOption(
-          and(
-            eq(gemstones.id, optionValues.gemstoneId),
-            inArray(gemstones.code, query.gemstones),
-          )!,
-          gemstones,
-        ),
+        or(
+          this.hasOption(
+            and(
+              eq(gemstones.id, optionValues.gemstoneId),
+              inArray(gemstones.code, query.gemstones),
+            )!,
+            gemstones,
+          ),
+          this.hasFixedStone(query.gemstones),
+        )!,
       );
+    }
+
+    if (query.ringSizes?.length) {
+      conditions.push(isRing, this.hasRingSize(query.ringSizes));
     }
 
     if (query.type) conditions.push(eq(products.type, query.type));
@@ -564,9 +650,7 @@ export class StorefrontService {
       conditions.push(lte(products.priceFrom, query.priceMax));
     }
     if (query.inStock) {
-      conditions.push(
-        sql`${products.availability} = 'in_stock' and ${products.stockQuantity} > 0`,
-      );
+      conditions.push(this.readyFor(query));
     }
     if (query.hot) conditions.push(eq(products.isHot, true));
     if (query.new) conditions.push(eq(products.isNew, true));
@@ -581,6 +665,65 @@ export class StorefrontService {
     }
 
     return and(...conditions);
+  }
+
+  /**
+   * Sizes are compared as `real`, the column type: 16.3 as a double is not
+   * equal to the stored 16.3.
+   */
+  private hasRingSize(sizes: number[]): SQL {
+    return exists(
+      this.db
+        .select({ one: sql`1` })
+        .from(optionValues)
+        .innerJoin(optionGroups, eq(optionGroups.id, optionValues.groupId))
+        .where(
+          and(
+            eq(optionGroups.productId, products.id),
+            eq(optionGroups.kind, 'size'),
+            eq(optionValues.isAvailable, true),
+            sql`${optionValues.sizeValue} in (${sql.join(
+              sizes.map((size) => sql`${size}::real`),
+              sql`, `,
+            )})`,
+          ),
+        ),
+    );
+  }
+
+  /** One ready piece that has every chosen size, metal, and stone. */
+  private readyFor(query: StorefrontProductQueryDto): SQL {
+    const choices: SQL[] = [];
+
+    if (query.ringSizes?.length) {
+      choices.push(readyChoice.ringSizes(query.ringSizes));
+    }
+    if (query.metals?.length) choices.push(readyChoice.metals(query.metals));
+    if (query.gemstones?.length) {
+      choices.push(
+        or(
+          readyChoice.gemstones(query.gemstones),
+          this.hasFixedStone(query.gemstones),
+        )!,
+      );
+    }
+
+    return hasReadyStock(...choices);
+  }
+
+  private hasFixedStone(codes: string[]): SQL {
+    return exists(
+      this.db
+        .select({ one: sql`1` })
+        .from(productStones)
+        .innerJoin(gemstones, eq(gemstones.id, productStones.gemstoneId))
+        .where(
+          and(
+            eq(productStones.productId, products.id),
+            inArray(gemstones.code, codes),
+          ),
+        ),
+    );
   }
 
   private hasOption(
@@ -614,4 +757,27 @@ export class StorefrontService {
         return [sql`${products.isFeatured} desc`, ...positionOrder()];
     }
   }
+}
+
+/** Price of a selection, and whether a ready piece of it exists. */
+function quoteOf(
+  product: PricedDetails,
+  optionValueIds: string[],
+  engravingText?: string | null,
+): QuoteDto {
+  const configuration = configureProduct(
+    product,
+    optionValueIds,
+    engravingText,
+  );
+  const { fromStock, canOrder, productionDaysMin, productionDaysMax } =
+    applyStock(product, configuration);
+
+  return {
+    ...configuration,
+    productionDaysMin,
+    productionDaysMax,
+    fromStock,
+    canOrder,
+  };
 }

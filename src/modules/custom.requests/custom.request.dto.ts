@@ -22,6 +22,7 @@ import {
   MODEL_DELIVERABLES,
   PRODUCT_TYPES,
   PROPOSAL_STATUSES,
+  REQUEST_IMAGE_TOPICS,
   STORES,
 } from '../../integrations/database/database.schema';
 import type {
@@ -30,8 +31,13 @@ import type {
   ModelDeliverable,
   ProductType,
   ProposalStatus,
+  RequestImageTopic,
   Store,
 } from '../../integrations/database/database.schema';
+import {
+  RequestContactDetailsDto,
+  RequestContactDto,
+} from '../../shared/contact/contact.dto';
 import { StorePageQueryDto } from '../../shared/store/store.query.dto';
 import { ImageAssetDto } from '../../shared/media/image.asset.dto';
 import { JewelrySpecificationDto } from '../../shared/specification/jewelry.specification.dto';
@@ -121,7 +127,25 @@ export class LabSpecificationDto {
   comments: string | null;
 }
 
-export class CreateCustomRequestDto {
+export class RequestImageInputDto extends ImageAssetDto {
+  /** What the image shows; `piece` when omitted. */
+  @IsOptional()
+  @ApiProperty({ enum: REQUEST_IMAGE_TOPICS, required: false })
+  @IsIn(REQUEST_IMAGE_TOPICS)
+  topic?: RequestImageTopic;
+}
+
+export class RequestImageDto extends ImageDto {
+  @ApiProperty({ enum: REQUEST_IMAGE_TOPICS })
+  topic: RequestImageTopic;
+}
+
+export class RequestCoverDto {
+  url: string;
+  alt: string | null;
+}
+
+export class CreateCustomRequestDto extends RequestContactDto {
   /** Store the request is for; defaults to `gripr`. */
   @IsOptional()
   @ApiProperty({ enum: STORES, required: false })
@@ -142,13 +166,16 @@ export class CreateCustomRequestDto {
   @MaxLength(5000)
   description: string;
 
-  /** Images uploaded with `POST /customers/me/uploads/signature`. */
+  /**
+   * Images uploaded with `POST /customers/me/uploads/signature`; `alt` is the
+   * customer's caption.
+   */
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(10)
+  @ArrayMaxSize(20)
   @ValidateNested({ each: true })
-  @Type(() => ImageAssetDto)
-  referenceImages?: ImageAssetDto[];
+  @Type(() => RequestImageInputDto)
+  referenceImages?: RequestImageInputDto[];
 
   /** In kopiykas. */
   @IsOptional()
@@ -241,6 +268,7 @@ export class CustomProposalDto {
   productionDaysMin: number;
   productionDaysMax: number;
   note: string | null;
+  images: ImageDto[];
   /** Customer's change request for this version. */
   customerResponse: string | null;
   respondedAt: Date | null;
@@ -253,7 +281,7 @@ export class CustomRequestProductDto {
   name: string;
 }
 
-export class CustomRequestDto {
+export class CustomRequestDto extends RequestContactDetailsDto {
   id: string;
   @ApiProperty({ enum: STORES })
   store: Store;
@@ -269,7 +297,10 @@ export class CustomRequestDto {
   @ApiProperty({ enum: PRODUCT_TYPES })
   productType: ProductType;
   description: string;
-  referenceImages: ImageDto[];
+  referenceImages: RequestImageDto[];
+  /** The first image of the piece, else the first image. */
+  @ApiProperty({ type: RequestCoverDto, nullable: true })
+  coverImage: RequestCoverDto | null;
   budgetMin: number | null;
   budgetMax: number | null;
   desiredMetal: string | null;
@@ -306,6 +337,8 @@ export class CustomRequestCustomerDto {
   phone: string | null;
   firstName: string | null;
   lastName: string | null;
+  /** Ordering without an account; `contactPhone` is not verified. */
+  isGuest: boolean;
 }
 
 export class AdminCustomRequestDto extends CustomRequestDto {
@@ -417,6 +450,17 @@ export class CreateProposalDto {
   @IsString()
   @MaxLength(5000)
   note?: string;
+
+  /**
+   * Pictures of the proposal, uploaded to the `proposals` folder or taken from
+   * the request. A new version does not copy those of the previous one.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => ImageAssetDto)
+  images?: ImageAssetDto[];
 }
 
 export class RequestProposalChangesDto {
@@ -427,4 +471,8 @@ export class RequestProposalChangesDto {
   comment: string;
 }
 
+/**
+ * The contact method is copied from the request when neither `contactMethod`
+ * nor `contactValue` is sent.
+ */
 export class AcceptCustomRequestDto extends OrderContactDto {}

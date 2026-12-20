@@ -1,0 +1,1 @@
+ALTER TABLE "app"."custom_proposals" ADD COLUMN "images" jsonb DEFAULT '[]'::jsonb NOT NULL;

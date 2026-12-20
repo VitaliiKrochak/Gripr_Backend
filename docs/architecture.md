@@ -10,7 +10,7 @@ guide is [`frontend.md`](frontend.md).
 src/
   modules/                 # business features
     auth/                  # Supabase Send SMS hook (phone OTP delivery)
-    customers/             # customer profile; admin customer list
+    customers/             # customer profile, guests; admin customer list
     media/                 # signed Cloudinary uploads
     catalog/               # admin catalog: reference data, collections, products
     storefront/            # public catalog, configurator quote, recommendations
@@ -83,7 +83,9 @@ remain visible in the source tree:
 - Controllers in `public` must use `@Public()` and do not require an access
   token.
 - Controllers in `private` use the global `AuthGuard` and require a valid access
-  token cookie.
+  token cookie. [Guests](modules/customers.md#guests) (anonymous Supabase
+  users) have one too; routes only for customers with an account add
+  `RegisteredCustomerGuard`.
 - Controllers in `admin` additionally use `AdminGuard` and require the `admin`
   role.
 
@@ -96,7 +98,7 @@ Three route families keep the audiences from colliding on the same resource:
 - `/storefront/*` is the published, customer-facing view of the catalog
   (`/storefront/products/:slug`). Admin catalog routes use the canonical
   resource paths (`/products/:id`) and see drafts and archived records.
-- `/customers/me/*` holds everything the signed-in customer owns: profile,
+- `/customers/me/*` holds everything the customer or guest owns: profile,
   cart, favorites, orders, payments, custom requests, and uploads. The same
   resources are managed by administrators under canonical paths such as
   `/orders/:id` and `/custom-requests/:id`.
@@ -191,6 +193,10 @@ direct browser uploads (valid two hours) and short download URLs, checks the
 stored object size, downloads files for analysis, and removes them. The
 secret key is never sent to browsers; without it model uploads answer `503`.
 
+`SupabaseAdminService` uses the same key to delete the Supabase users of removed
+guests. Guests have the `authenticated` Postgres role like customers, so no
+Supabase policy may give that role direct access to data or files.
+
 Next.js owns sign-up, sign-in, refresh, sign-out, and the frontend-host
 `HttpOnly` cookies. For an operation, the BFF forwards only the access cookie.
 The global NestJS `AuthGuard` verifies it again and attaches the provider user to
@@ -218,7 +224,8 @@ FRONTEND_URL=https://example.com
 
 ### Phone sign-in
 
-Customers sign in with a Ukrainian phone number and a one-time code. The BFF
+Ordering needs no account: the BFF creates an anonymous user for a guest (see
+[guests](modules/customers.md#guests)). Customers sign in with a Ukrainian phone number and a one-time code. The BFF
 uses Supabase phone OTP (`signInWithOtp` and `verifyOtp`); Supabase generates
 and verifies the code. Delivery is delegated to this API through the Supabase
 **Send SMS hook**, which calls `POST /api/auth/sms-hook`:
@@ -257,8 +264,9 @@ Drizzle instance under the `DATABASE` token.
 - Order items store an immutable snapshot of the product name, selected
   options, prices, and production time, so catalog edits never change existing
   orders.
-- Stock is reserved in the checkout transaction and returned when an order with
-  stock items is cancelled.
+- Ready pieces are counted per choice of options (`product_stock`), taken in
+  the checkout transaction, and returned when the order is cancelled. Rows are
+  always locked in the order of their ids.
 
 Money is stored and transferred as integer kopiykas everywhere. Prices,
 discounts, and production time are always computed by the server from the
@@ -272,7 +280,7 @@ the same transaction.
 
 - **Cloudinary** stores images. The API signs direct browser uploads for a
   fixed folder (`jewelry/products`, `jewelry/collections`,
-  `jewelry/production`, `jewelry/messages`,
+  `jewelry/production`, `jewelry/messages`, `jewelry/proposals`,
   `jewelry/custom-requests/<userId>`) and validates that
   submitted image references belong to that folder and cloud.
 - **LiqPay** accepts payments. See [Payments](#payments).
@@ -302,6 +310,9 @@ executes them; a job must tolerate that or guard itself. The jobs are:
 - the market rate refresh (06:00 Europe/Kyiv), which stores NBU rates and
   reprices auto-priced products in one transaction; running it twice only
   repeats the same idempotent update;
+- the guest cleanup (03:15 Europe/Kyiv), which removes guests without orders
+  or requests 30 days after their last activity; each deletion repeats the
+  conditions, so running it twice is harmless;
 - the model file cleanup (03:30 Europe/Kyiv), which deletes abandoned uploads,
   old customer files no print request or Lab custom request needs, and files
   whose owner was deleted, and fails stalled analyses; deleting twice is harmless;

@@ -35,6 +35,7 @@ import {
   MAX_LINE_QUANTITY,
   UpdateCartItemDto,
 } from './cart.dto';
+import { isSameLine } from './cart.lines';
 import { priceCart, PricedCart } from './cart.pricing';
 
 /** The priced cart with the confirmed Lab prints, which the totals include. */
@@ -97,43 +98,44 @@ export class CartService {
       dto.optionValueIds ?? [],
       dto.engravingText,
     );
-    await this.customers.ensure(user);
+    const line = {
+      productId: product.id,
+      optionValueIds: configuration.optionValueIds,
+      engravingText: configuration.engravingText,
+    };
 
-    const existing = (
-      await this.db
-        .select()
-        .from(cartItems)
-        .where(
-          and(
-            eq(cartItems.customerId, user.id),
-            eq(cartItems.productId, product.id),
-          ),
-        )
-    ).find(
-      (item) =>
-        item.engravingText === configuration.engravingText &&
-        sameIds(item.optionValueIds, configuration.optionValueIds),
-    );
+    await this.db.transaction(async (tx) => {
+      await this.customers.ensure(user, tx);
+      const existing = (
+        await tx
+          .select()
+          .from(cartItems)
+          .where(
+            and(
+              eq(cartItems.customerId, user.id),
+              eq(cartItems.productId, product.id),
+            ),
+          )
+      ).find((item) => isSameLine(item, line));
 
-    if (existing) {
-      await this.db
-        .update(cartItems)
-        .set({
-          quantity: Math.min(
-            existing.quantity + (dto.quantity ?? 1),
-            MAX_LINE_QUANTITY,
-          ),
-        })
-        .where(eq(cartItems.id, existing.id));
-    } else {
-      await this.db.insert(cartItems).values({
-        customerId: user.id,
-        productId: product.id,
-        optionValueIds: configuration.optionValueIds,
-        engravingText: configuration.engravingText,
-        quantity: dto.quantity ?? 1,
-      });
-    }
+      if (existing) {
+        await tx
+          .update(cartItems)
+          .set({
+            quantity: Math.min(
+              existing.quantity + (dto.quantity ?? 1),
+              MAX_LINE_QUANTITY,
+            ),
+          })
+          .where(eq(cartItems.id, existing.id));
+      } else {
+        await tx.insert(cartItems).values({
+          ...line,
+          customerId: user.id,
+          quantity: dto.quantity ?? 1,
+        });
+      }
+    });
 
     return this.get(user, product.store);
   }
@@ -226,14 +228,16 @@ export class CartService {
       product,
       configuration: this.configure(product, []),
     }));
-    await this.customers.ensure(user);
-    await this.db.insert(cartItems).values(
-      configured.map(({ product, configuration }) => ({
-        customerId: user.id,
-        productId: product.id,
-        optionValueIds: configuration.optionValueIds,
-      })),
-    );
+    await this.db.transaction(async (tx) => {
+      await this.customers.ensure(user, tx);
+      await tx.insert(cartItems).values(
+        configured.map(({ product, configuration }) => ({
+          customerId: user.id,
+          productId: product.id,
+          optionValueIds: configuration.optionValueIds,
+        })),
+      );
+    });
 
     return this.get(user, rows[0].store);
   }
@@ -338,8 +342,4 @@ function withPrints(
     hasUnavailableItems:
       cart.hasUnavailableItems || available.length !== prints.length,
   };
-}
-
-function sameIds(a: string[], b: string[]): boolean {
-  return a.length === b.length && [...a].sort().join() === [...b].sort().join();
 }

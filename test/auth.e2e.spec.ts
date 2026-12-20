@@ -59,6 +59,25 @@ describe('Auth and customers (e2e)', () => {
     });
   });
 
+  it('answers 503 in the Supabase error format when no channel delivers', async () => {
+    context.telegram.sendVerificationCode.mockRejectedValueOnce(
+      new Error('PHONE_NUMBER_NOT_FOUND'),
+    );
+    context.turboSms.sendHybrid.mockRejectedValueOnce(new Error('NO_MONEY'));
+
+    const response = await signedHook({
+      user: { phone: '380501234567' },
+      sms: { otp: '123456' },
+    }).expect(503);
+
+    expect(response.body).toEqual({
+      error: {
+        http_code: 503,
+        message: 'The verification code could not be delivered',
+      },
+    });
+  });
+
   it('rejects unsigned hook calls', async () => {
     await request(context.app.getHttpServer())
       .post('/api/auth/sms-hook')

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { TelegramGatewayService } from '../../integrations/telegram/telegram.gateway.service';
 import { TurboSmsService } from '../../integrations/turbosms/turbosms.service';
 import { toE164 } from '../../shared/phone/ukrainian.phone';
@@ -6,13 +6,22 @@ import { toE164 } from '../../shared/phone/ukrainian.phone';
 export type OtpChannel = 'telegram' | 'turbosms';
 
 @Injectable()
-export class OtpDeliveryService {
+export class OtpDeliveryService implements OnModuleInit {
   private readonly logger = new Logger(OtpDeliveryService.name);
 
   constructor(
     private readonly telegram: TelegramGatewayService,
     private readonly turboSms: TurboSmsService,
   ) {}
+
+  /** Without this the first sign of a missing channel is a customer without a code. */
+  onModuleInit(): void {
+    if (!this.telegram.isConfigured() && !this.turboSms.isConfigured()) {
+      this.logger.warn(
+        'Sign-in codes cannot be delivered: set TELEGRAM_GATEWAY_TOKEN or TURBOSMS_TOKEN',
+      );
+    }
+  }
 
   /**
    * Delivers the code via Telegram and falls back to Viber/SMS.

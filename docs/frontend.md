@@ -40,13 +40,51 @@ URL, are redirected by the frontend proxy to the visitor's language, so
 1. Phone screen: normalize input to `+380XXXXXXXXX` and call Supabase
    `signInWithOtp({ phone })` from the BFF. Supabase calls this API's hook,
    which sends the code by Telegram, or by Viber/SMS if the number has no
-   Telegram. A hook error message (for example "Only Ukrainian phone numbers
-   (+380) are supported") is returned as the Supabase error; show it.
+   Telegram. Hook errors ("Only Ukrainian phone numbers (+380) are supported",
+   "The verification code could not be delivered") are returned as the Supabase
+   error. Map them, and any other error, to the site's own texts; never show
+   the provider's message.
 2. Code screen: call `verifyOtp({ phone, token, type: 'sms' })` in the BFF and
    set the session cookies. Tell the user to look for the code in Telegram
    first, then Viber or SMS. Allow resending after the Supabase rate limit.
 3. After sign-in, `GET /customers/me` returns the profile (created on first
    call).
+
+## Guests
+
+A visitor can order and send requests without an account
+([guests](modules/customers.md#guests)).
+
+- **Session:** when a visitor without a session first adds to the cart or starts
+  a request form, the BFF calls Supabase `signInAnonymously()` and sets the
+  usual session cookies, once for parallel requests. Visitors who only browse
+  get no session. Supabase limits anonymous sign-ins by IP address, so forward
+  the visitor's address.
+- **What works:** cart, checkout, payment, uploads, requests, messages, and the
+  pages of single orders and requests, all in the same browser.
+  `GET /customers/me` returns `isGuest: true`. `403` `Sign in to use this
+  feature` is the answer for favorites, `PATCH /customers/me`, `merge-guest`,
+  and `claim-order`.
+- **Phone:** `contactPhone` is required for checkout, accepting a proposal,
+  custom requests, and sending a print request (`400` without it).
+- **Signing in:** keep the guest's access token through the sign-in (in the BFF,
+  never in the browser) and refresh it first if it is about to expire. Right
+  after it call `POST /customers/me/merge-guest` with `{ guestAccessToken }` and
+  the new session. The cart, orders, and requests then belong to the account;
+  repeating the call is safe. `400` means the guest session is no longer valid,
+  `409` that it was moved to another account; in both cases go on without it.
+- **`409` `This guest session was moved to an account`:** an old guest session is
+  still in use, for example in another tab. Drop it and ask to sign in.
+- **Order from another device:** a signed-in customer enters the order number;
+  send `POST /customers/me/claim-order` with `{ number }` (`GR-1042` or `1042`).
+  It works when the phone of the account is the one in the order. Show one
+  message for `404`; `429` means five wrong attempts, try again in an hour.
+- **Staff:** `isGuest` in the order list and the customer list, and
+  `customer.isGuest` in orders, custom requests, and print requests, mean that
+  the phone is not verified.
+
+Data of guests without orders or requests is deleted 30 days after their last
+activity.
 
 ## Gripr and Gripr Lab
 
@@ -131,7 +169,8 @@ The Lab "Print your model" flow ([print requests](modules/prints.md#print-reques
    estimate.
 3. Save the request (`POST` or `PATCH /customers/me/print-requests`), ask the
    customer to confirm they may have the models printed (`rightsConfirmed`),
-   and submit it (`POST .../:id/submit`).
+   and submit it with the [preferred contact](#preferred-contact)
+   (`POST .../:id/submit`).
 4. "My print requests" lists `GET /customers/me/print-requests` with the
    status, `staffNote` for returned or rejected requests, and the
    conversation. A `confirmed` request shows `confirmedPrice` and
@@ -179,9 +218,16 @@ The Lab "Order a model" flow ([Gripr Lab modeling](modules/custom.requests.md#gr
 | Collection or set | `GET /storefront/collections`, `GET /storefront/collections/:slug` |
 
 Catalog filters map to query parameters: `collection`, `tags`, `metals`,
-`gemstones` (comma-separated), `type`, `priceMin`, `priceMax` (kopiykas),
+`gemstones`, `ringSizes` (comma-separated), `type`, `priceMin`, `priceMax` (kopiykas),
 `inStock`, `hot`, `new`, `q`, and `sort` (`featured`, `newest`, `price_asc`,
 `price_desc`). Keep them in the page URL so results can be shared.
+`GET /storefront/filters` returns only values that find at least one product,
+so every returned value can be offered. `gemstones` also finds products with
+the stone as a fixed stone. `ringSizes` in the filters lists the sizes to
+offer; the parameter `ringSizes=16,17.5` returns only rings, so drop it when
+the customer switches to another product type. A value that is not a number
+answers `400`. `inStock=true` together with sizes, metals, or stones finds only
+pieces that are ready in exactly that choice.
 
 ### Product configurator
 
@@ -204,9 +250,13 @@ The product response contains `optionGroups` with only available values, and
 3. Show `characteristics` (metals, weight, dimensions, stones, coatings) as
    the product's characteristics; `specifications` are extra manual rows.
 4. Switch the gallery to images whose `optionValueId` is selected, falling back
-   to images without `optionValueId`.
-5. For `inStock` products, show "в наявності" instead of the production time
-   label if it fits your design.
+   to images without `optionValueId`. `width` and `height` give the shape of a
+   photo before it loads; when they are `null`, assume 4:5.
+5. When the quote has `fromStock`, show "Готова до відправки" instead of the
+   production time (with engraving, its days remain). Mark the values that lead
+   to a ready piece with `readySelections`, the value ids of every ready choice
+   without engraving. With `canOrder: false` the product is sold only ready and
+   this choice is not: disable "add to cart".
 6. Offer "Request customization": a custom request with `productId` and the
    selected `optionValueIds` (see [Custom request](#custom-request)).
 7. Offer a size guide that links to the profile ring size
@@ -227,12 +277,13 @@ button that calls `POST /customers/me/cart/sets/:collectionSlug`.
 | --- | --- |
 | Favorites | `GET /customers/me/favorites`, `PUT` or `DELETE /customers/me/favorites/:productId` |
 | Cart | `GET /customers/me/cart`, `POST /customers/me/cart/items`, `PATCH` or `DELETE /customers/me/cart/items/:itemId`, `DELETE /customers/me/cart` |
-| Profile | `GET` and `PATCH /customers/me` |
-| Orders | `GET /customers/me/orders`, `GET /customers/me/orders/:id`, `POST /customers/me/orders/:id/cancel`, `POST .../:id/model/approve`, `POST .../:id/model/request-changes`, `GET` and `POST .../:id/messages`, `GET .../:id/files[/:fileId]` (Lab model files) |
+| Profile | `GET` and `PATCH /customers/me`, `POST /customers/me/merge-guest` |
+| Orders | `GET /customers/me/orders`, `POST /customers/me/claim-order`, `GET /customers/me/orders/:id`, `POST /customers/me/orders/:id/cancel`, `POST .../:id/model/approve`, `POST .../:id/model/request-changes`, `GET` and `POST .../:id/messages`, `GET .../:id/files[/:fileId]` (Lab model files) |
 | Custom request | `GET /storefront/reference`, `POST /customers/me/uploads/signature`, `POST /customers/me/custom-requests`, `GET /customers/me/custom-requests[/:id]`, `POST .../:id/accept`, `POST .../:id/request-changes`, `POST .../:id/decline`, `GET` and `POST .../:id/messages` |
 
-Guests can browse and configure without signing in. Ask them to sign in when
-they add to the cart or favorites, and replay the action afterwards.
+Everyone can browse and configure without a session. Adding to the cart and the
+request forms work for [guests](#guests) too; ask to sign in only for favorites,
+the profile, and the lists of orders and requests.
 
 ### Cart
 
@@ -240,20 +291,47 @@ Every cart response is repriced. Lines with `unavailableReason` must be edited
 or removed before checkout; disable the checkout button while
 `hasUnavailableItems` is `true`. Show the set discount per line (`discount`)
 and in the totals. The production estimate for the whole order is
-`productionDaysMin`–`productionDaysMax`.
+`productionDaysMin`–`productionDaysMax`. `fromStock` belongs to the line's
+choice and may change between two reads, when someone else buys the piece; the
+line is then made to order, or unavailable if the product is sold only ready.
 
 ### Checkout
 
-1. Prefill contact and delivery from the profile.
+1. Prefill contact and delivery from the profile, also the
+   [preferred contact](#preferred-contact).
 2. City picker: `GET /delivery/cities?q=` after two characters (debounced).
 3. Branch picker: `GET /delivery/warehouses?cityRef=&q=`; show `name` and
    mark parcel lockers (`category: "Postomat"`).
 4. Submit `POST /customers/me/orders` with `contactName`, optional
-   `contactPhone`, `contactEmail` (the fiscal receipt is emailed there; ask
+   `contactPhone`, `contactMethod`, `contactValue`, `contactEmail` (the fiscal receipt is emailed there; ask
    for it and explain why), `delivery` (`cityRef`, `cityName`,
    `warehouseRef`, `warehouseName`), `comment`, and `saveAsDefault`.
-   `409` means stock or availability changed: reload the cart.
+   `409` means stock or availability changed: reload the cart and let the
+   customer check it, because the production time may have changed.
 5. Continue with payment using the returned order `id`.
+
+### Preferred contact
+
+Ask "Як з вами зв’язатися?" at checkout, when accepting a proposal, in the
+custom request and print request forms, and in the profile. Send
+`contactMethod` (`phone`, `telegram`, or `viber`) and `contactValue` (a
+number, for Telegram also a username or `t.me` link); without a value the phone
+is used. `400` means a wrong value. `GET /customers/me` returns the last choice
+to fill in. A proposal form starts with the contact of the request.
+
+Numbers are saved as `380XXXXXXXXX` and usernames without `@`, so staff links
+are:
+
+| Method | Link |
+| --- | --- |
+| `phone`, or `null` in older records | `tel:+<value>`, with `contactPhone` for `null` |
+| `telegram` | `https://t.me/<username>`, or `https://t.me/+<number>` when the value is only digits |
+| `viber` | `viber://chat?number=%2B<value>` |
+
+Admin orders (list and details), custom requests, and print requests return
+`contactMethod` and `contactValue`, the requests also `contactPhone`. Admin
+print requests return the `customer` with name and phone. In older requests
+`contactPhone` is `null`: use `customer.phone`.
 
 ### Payment with LiqPay
 
@@ -302,16 +380,20 @@ Show:
 ### Custom request
 
 1. Upload reference images: `POST /customers/me/uploads/signature`, then POST
-   each file to Cloudinary (see [Image uploads](#image-uploads)).
+   each file to Cloudinary (see [Image uploads](#image-uploads)). Send up to
+   20, each with a `topic` (`piece`, `stone`, `finish`, or `other`) and the
+   customer's caption in `alt`.
 2. Load choices from `GET /storefront/reference` and submit
    `POST /customers/me/custom-requests` with `productType`, `description`,
    `referenceImages`, optional `budgetMin`, `budgetMax` (kopiykas), and a
    `specification` (metal or recommendation, stone groups, "no stones" or
    recommendation, size by type, engraving, coating, timeline, comments,
-   requirements; see [custom requests](modules/custom.requests.md)). For
+   requirements; see [custom requests](modules/custom.requests.md)). A stone
+   takes a `cut`, with the same codes as product stones. For
    "Request customization" also send `productId` and `optionValueIds`.
+   In lists show `coverImage` (`null` without images).
 3. The request page shows the original request separately from the latest
-   `proposal` (specification, 3D model price, product price, production
+   `proposal` (its `images`, specification, 3D model price, product price, production
    prepayment, production days, note) with "accept", "request changes", and
    "decline" actions; earlier `proposals` are history.
 4. Accepting asks for contact and delivery like checkout and calls
@@ -336,7 +418,8 @@ Show:
    ```
 
 3. Send `{ publicId: uploaded.public_id, url: uploaded.secure_url, alt }` to
-   the API. Signatures expire after about an hour; request a new one per
+   the API; for product images also `width: uploaded.width` and
+   `height: uploaded.height`. Signatures expire after about an hour; request a new one per
    upload session.
 
 ## Model uploads
@@ -376,14 +459,14 @@ All admin routes require `app_metadata.role = "admin"`.
 | Metals, gemstones, finishing options, tags | `GET`, `POST /metals`, `PATCH`, `DELETE /metals/:id` (same for `/gemstones`, `/finishing-options`, `/tags`) |
 | Collections | `GET /collections?status=`, `GET`, `POST`, `PATCH`, `DELETE /collections[/:id]` (with ordered `productIds`); cover and gallery via `POST /media/upload-signature` with `folder: "collections"` |
 | Products list | `GET /products?status=&collectionId=&type=&q=` |
-| Product editor | `GET`, `POST`, `PATCH`, `DELETE /products[/:id]` with `stones`, `optionGroups`, and `images` in one save |
+| Product editor | `GET`, `POST`, `PATCH`, `DELETE /products[/:id]` with `stones`, `optionGroups`, `images`, and `stock` in one save |
 | Product preview | `GET /products/:id/preview`, `POST /products/:id/preview/quote` (drafts included) |
 | Product images | `POST /products/:id/images`, `PATCH` or `DELETE /products/:id/images/:imageId`, `PUT /products/:id/images/order`; upload with `folder: "products"` |
 | Product options | `POST /products/:id/option-groups`, `PATCH` or `DELETE .../option-groups/:groupId`, `POST .../option-groups/:groupId/values`, `PATCH` or `DELETE .../values/:valueId` |
-| Orders | `GET /orders?status=&kind=&createdFrom=&createdTo=&q=`, `GET /orders/:id` |
+| Orders | `GET /orders?status=&kind=&createdFrom=&createdTo=&holdsStock=&q=`, `GET /orders/:id` |
 | Order actions | `PATCH /orders/:id/status`, `PATCH /orders/:id/delivery` (TTN), `PATCH /orders/:id` (internal note), `POST /orders/:id/payments` (manual payment), `POST /orders/:id/model/revisions` and `POST` or `GET /orders/:id/files` (Lab modeling) |
 | Production | `GET`, `POST`, `PATCH`, `DELETE /production-stages[/:id]`; `POST /orders/:orderId/items/:itemId/production-steps`, `PUT .../production-steps/order`, `PATCH` or `DELETE /production-steps/:id`; photos with `folder: "production"` |
-| Custom requests | `GET /custom-requests?store=&status=&source=`, `GET /custom-requests/:id`, `PATCH /custom-requests/:id`, `POST /custom-requests/:id/proposals` |
+| Custom requests | `GET /custom-requests?store=&status=&source=`, `GET /custom-requests/:id`, `PATCH /custom-requests/:id`, `POST /custom-requests/:id/proposals`; proposal images with `folder: "proposals"` |
 | Messages | `GET` and `POST /orders/:id/messages`, `GET` and `POST /custom-requests/:id/messages`; attachments with `folder: "messages"` |
 | Customers | `GET /customers?q=`, `GET /customers/:id` |
 | Open designs | `GET /design-candidates?store=&status=&type=&license=&ipRisk=&q=&sort=`, `GET /design-candidates/:id`, `POST /design-candidates/import-url`, `POST /design-candidates/:id/approve`, `POST .../:id/reject`, `POST .../:id/restore`, `POST /design-candidates/import`, `GET /design-candidates/import/status` |
@@ -408,6 +491,16 @@ Admin workflow notes:
   drag and drop and one default per required group. Names and labels may be
   left empty to use generated ones. Link images to values with
   `optionValueId`.
+- **Ready pieces:** `stock` lists `{ optionValueIds, quantity }`: one value of
+  every required group except engraving, plus values of optional groups the
+  piece has; `[]` for a product without options. Send `stock` only when staff
+  changed it, because it overwrites pieces sold in the meantime. `409` while
+  saving options means a ready piece uses a removed option. The old
+  `stockQuantity` input is ignored; in responses it is the total.
+  `lowStock` on the dashboard lists choices that are running out.
+- **Unpaid orders with a ready piece:** `GET /orders?holdsStock=true` lists
+  unpaid orders that keep a piece from other customers. Show their age from
+  `createdAt`; nothing cancels them automatically.
 - **Order status:** offer only the statuses in `allowedTransitions`. Before
   `shipped`, set the TTN; the order must be fully paid.
 - **Production:** when an order is paid, apply the default template to each
@@ -418,7 +511,9 @@ Admin workflow notes:
   `ready`.
 - **Custom requests:** set `in_review`, then send a proposal with the final
   specification (prefilled from the request), 3D model price (or no model),
-  product price, production prepayment, production days, and a note. The
+  product price, production prepayment, production days, a note, and up to 5
+  `images` (uploaded, or added from the images of the request). A new version
+  starts without images, so send the ones to keep again. The
   customer approves it or requests changes; send a new version for changes.
   After approval, move the order from `modeling` to `model_review` when the
   model is ready; payments advance the other stages.

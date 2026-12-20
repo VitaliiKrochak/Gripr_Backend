@@ -8,9 +8,11 @@ import {
   ParseUUIDPipe,
   Put,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiCookieAuth,
+  ApiForbiddenResponse,
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
@@ -18,12 +20,15 @@ import {
 } from '@nestjs/swagger';
 import type { User } from '@supabase/supabase-js';
 import { CurrentUser } from '../../../shared/decorators/current.user.decorator';
+import { RegisteredCustomerGuard } from '../../../shared/guards/registered.customer.guard';
 import { StoreQueryDto } from '../../../shared/store/store.query.dto';
 import { ProductCardDto } from '../../catalog/dto/product.card.dto';
 import { FavoritesService } from '../favorites.service';
 
 @ApiTags('Favorites')
 @ApiCookieAuth('access-token')
+@ApiForbiddenResponse({ description: 'Guests sign in to save favorites' })
+@UseGuards(RegisteredCustomerGuard)
 @Controller('customers/me/favorites')
 export class PrivateFavoritesController {
   constructor(private readonly favoritesService: FavoritesService) {}

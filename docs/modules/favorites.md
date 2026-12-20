@@ -1,6 +1,7 @@
 # Favorites module
 
-The signed-in customer's saved products.
+The signed-in customer's saved products. [Guests](customers.md#guests) get
+`403`.
 
 ## Routes
 

@@ -16,6 +16,7 @@ import type {
   DatabaseExecutor,
 } from '../../integrations/database/database.client';
 import {
+  customers,
   messages,
   printers,
   printFiles,
@@ -31,6 +32,10 @@ import type {
   Resin,
 } from '../../integrations/database/database.schema';
 import { MODEL_FILE_LIMIT_BYTES } from '../../integrations/supabase/supabase.storage.service';
+import {
+  resolveContact,
+  resolveRequestPhone,
+} from '../../shared/contact/contact.request';
 import { toOffset, toPage } from '../../shared/pagination/pagination';
 import type { PaginationQueryDto } from '../../shared/pagination/pagination.query.dto';
 import { CustomersService } from '../customers/customers.service';
@@ -53,6 +58,7 @@ import type {
   PrintRequestItemDto,
   PrintRequestItemInputDto,
   PrintRequestPageDto,
+  SubmitPrintRequestDto,
   UpdatePrintRequestDto,
 } from './dto/print.request.dto';
 import { loadPrintContext } from './print.context';
@@ -93,6 +99,21 @@ interface LoadedRequest {
   files: Map<string, PrintFile>;
   resins: Map<string, Resin>;
 }
+
+interface AdminLoadedRequest extends LoadedRequest {
+  customer: AdminPrintRequestDto['customer'];
+}
+
+const withCustomer = {
+  request: printRequests,
+  customer: {
+    id: customers.id,
+    phone: customers.phone,
+    firstName: customers.firstName,
+    lastName: customers.lastName,
+    isGuest: customers.isGuest,
+  },
+};
 
 /** Files that cannot be priced yet; a submitted request waits for them. */
 const UNREADY_FILE_STATUSES = new Set(['uploading', 'analyzing', 'failed']);
@@ -210,8 +231,13 @@ export class PrintRequestsService {
     };
   }
 
-  async submit(user: User, id: string): Promise<PrintRequestDto> {
+  async submit(
+    user: User,
+    id: string,
+    dto: SubmitPrintRequestDto,
+  ): Promise<PrintRequestDto> {
     await this.db.transaction(async (tx) => {
+      await this.customers.ensure(user, tx);
       const request = await this.lockOwned(tx, user, id);
       assertTransition(request.status, 'submitted');
       const loaded = await this.load(tx, request);
@@ -237,15 +263,23 @@ export class PrintRequestsService {
         );
       }
 
+      const contactPhone = resolveRequestPhone(
+        user,
+        dto.contactPhone ?? request.contactPhone,
+      );
+      const chosen = resolveContact(dto, contactPhone);
       await this.reprice(tx, loaded);
       await tx
         .update(printRequests)
         .set({
           status: 'submitted',
+          contactPhone,
+          ...(chosen.contactMethod ? chosen : {}),
           submittedAt: new Date(),
           staffNote: null,
         })
         .where(eq(printRequests.id, id));
+      await this.customers.rememberContact(tx, user.id, chosen);
     });
 
     return this.getForCustomer(user, id);
@@ -325,7 +359,20 @@ export class PrintRequestsService {
   }
 
   async getForAdmin(id: string): Promise<AdminPrintRequestDto> {
-    return toAdminDto(await this.load(this.db, await this.find(this.db, id)));
+    const [row] = await this.db
+      .select(withCustomer)
+      .from(printRequests)
+      .innerJoin(customers, eq(customers.id, printRequests.customerId))
+      .where(eq(printRequests.id, id));
+
+    if (!row) {
+      throw new NotFoundException('Print request not found');
+    }
+
+    return toAdminDto({
+      ...(await this.load(this.db, row.request)),
+      customer: row.customer,
+    });
   }
 
   /** Staff adjust the calculation; a submitted request moves to review. */
@@ -691,8 +738,9 @@ export class PrintRequestsService {
   private async page(where: SQL | undefined, query: PaginationQueryDto) {
     const [rows, [{ total }]] = await Promise.all([
       this.db
-        .select()
+        .select(withCustomer)
         .from(printRequests)
+        .innerJoin(customers, eq(customers.id, printRequests.customerId))
         .where(where)
         .orderBy(
           sql`${printRequests.submittedAt} desc nulls last`,
@@ -704,7 +752,12 @@ export class PrintRequestsService {
     ]);
 
     return {
-      items: await Promise.all(rows.map((row) => this.load(this.db, row))),
+      items: await Promise.all(
+        rows.map(async ({ request, customer }) => ({
+          ...(await this.load(this.db, request)),
+          customer,
+        })),
+      ),
       total,
     };
   }
@@ -914,6 +967,9 @@ function toCustomerDto(loaded: LoadedRequest): PrintRequestDto {
     status: request.status,
     comment: request.comment,
     rightsConfirmed: request.rightsConfirmed,
+    contactMethod: request.contactMethod,
+    contactValue: request.contactValue,
+    contactPhone: request.contactPhone,
     items: loaded.items.map((item) => toItemDto(item, loaded)),
     estimate: request.estimate,
     confirmedPrice: request.confirmedPrice,
@@ -929,10 +985,11 @@ function toCustomerDto(loaded: LoadedRequest): PrintRequestDto {
   };
 }
 
-function toAdminDto(loaded: LoadedRequest): AdminPrintRequestDto {
+function toAdminDto(loaded: AdminLoadedRequest): AdminPrintRequestDto {
   return {
     ...toCustomerDto(loaded),
     customerId: loaded.request.customerId,
+    customer: loaded.customer,
     items: loaded.items.map((item): AdminPrintRequestItemDto => ({
       ...toItemDto(item, loaded),
       printerId: item.printerId,

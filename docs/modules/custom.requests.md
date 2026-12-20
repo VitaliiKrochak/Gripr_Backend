@@ -14,8 +14,9 @@ Requests, proposals, and custom order items share one structured
   (`{ id?, name }`), `weightGrams`, and `size` (ring size or length in cm;
   cleared for types without sizes);
 - `stoneMode` (`specified`, `recommend`, or `none`) and `stones`
-  (`gemstoneId?`, `name`, `sizeMm`, `quantity`, `notes`); `specified` needs
-  at least one stone;
+  (`gemstoneId?`, `name`, `cut`, `sizeMm`, `quantity`, `notes`); `specified`
+  needs at least one stone. `cut` is one of `STONE_CUTS` (`round`, `oval`,
+  `cushion`, ...), `null` when not chosen and in older specifications;
 - `engraving` (`{ id?, name, text }` or `null`), `coating`, and `processing`
   (finishing options, see [catalog](catalog.md));
 - `timeline`, `comments`, `requirements`, and `extras` (`label`/`value`).
@@ -24,13 +25,30 @@ Referenced metals, stones, and finishing options must exist (and be active
 for customer requests) and have the matching kind; their names are stored as
 a snapshot so later reference changes do not rewrite history.
 
+## Reference images
+
+Each image has a `topic`: `piece` (the default, also for older requests),
+`stone`, `finish`, or `other`. The customer's caption is `alt`. The API
+limits only the total of 20; limits per step belong to the form.
+
+Responses also return `coverImage` (`{ url, alt }` or `null`): the first
+`piece` image, else the first image. The order made from the request uses the
+same picture.
+
 ## Customer routes
+
+[Guests](customers.md#guests) use the same routes for their own requests, but
+must send `contactPhone` (`400` without it). Staff see `customer.isGuest`.
 
 - `GET /api/customers/me/custom-requests`, `GET /api/customers/me/custom-requests/:id`
 - `POST /api/customers/me/custom-requests` (`201`): `store` (`gripr` by
-  default), `productType` (a type of that store), `description`, `referenceImages` (up to 10, uploaded with
-  `POST /api/customers/me/uploads/signature`), `budgetMin`, `budgetMax`
-  (kopiykas), `specification`, and the legacy `desiredMetal` and `ringSize`.
+  default), `productType` (a type of that store), `description`,
+  `referenceImages` (up to 20, uploaded with
+  `POST /api/customers/me/uploads/signature`; see
+  [reference images](#reference-images)), `budgetMin`, `budgetMax`
+  (kopiykas), the contact (`contactMethod`, `contactValue`, and
+  `contactPhone`, by default the sign-in phone; see
+  [preferred contact](customers.md#preferred-contact)), `specification`, and the legacy `desiredMetal` and `ringSize`.
   With `productId` (a published product) and optional `optionValueIds`, the
   request is a customization (`source: "customization"`): the product type
   comes from the product and the configured options are stored as
@@ -43,7 +61,10 @@ a snapshot so later reference changes do not rewrite history.
   [conversation](messages.md).
 - `POST /api/customers/me/custom-requests/:id/accept`: approves the latest
   proposal. The body is the checkout contact and delivery (`contactName`,
-  `contactPhone`?, `contactEmail`?, `delivery`, `comment`?, `saveAsDefault`?).
+  `contactPhone`?, `contactEmail`?, `contactMethod`?, `contactValue`?,
+  `delivery`, `comment`?, `saveAsDefault`?). Without a contact method the
+  order copies the one of the request; without `contactPhone` it uses the
+  phone of the request, then the sign-in phone.
   Creates the custom order (see [orders](orders.md)) and returns the request
   with `orderId`.
 - `POST /api/customers/me/custom-requests/:id/decline`: withdraws the request
@@ -68,13 +89,19 @@ admin note.
   `modelPrice` (3D model; ignored without a model, required with one unless
   `modelingHours` is given), `modelingHours` (Gripr Lab), `productPrice`,
   `productionPrepayment` (at most the product price), `productionDaysMin`,
-  `productionDaysMax`, and `note`. Gripr proposals need a `productPrice` of
+  `productionDaysMax`, `note`, and `images` (up to 5). Gripr proposals need a `productPrice` of
   at least 1. Creates the next version and supersedes open earlier versions.
 
 A proposal has `version`, `status` (`sent`, `approved`, `changes_requested`,
 `superseded`), `totalPrice` (model + product), `customerResponse`, and
-`respondedAt`; Gripr Lab proposals also return `labSpecification`,
+`respondedAt`, `images`; Gripr Lab proposals also return `labSpecification`,
 `modelingHours`, and `revisionTerms`.
+
+Proposal `images` are uploaded with `folder: "proposals"` (see
+[media](media.md)) or taken from the images of the same request; others answer
+`400`. Each version keeps its own: a new one without `images` has none. The
+item of the order shows the cover of the request, or the first proposal image
+when the request has no images.
 
 ## Gripr Lab modeling
 

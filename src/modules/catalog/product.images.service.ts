@@ -18,6 +18,7 @@ import type {
   ProductImageDto,
   UpdateProductImageDto,
 } from './dto/product.dto';
+import { assertImageSize } from './product.structure';
 
 @Injectable()
 export class ProductImagesService {
@@ -27,6 +28,7 @@ export class ProductImagesService {
     productId: string,
     dto: CreateProductImageDto,
   ): Promise<ProductImageDto> {
+    assertImageSize(dto);
     await this.assertProduct(productId);
     await this.assertOptionValue(productId, dto.optionValueId);
 

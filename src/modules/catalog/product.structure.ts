@@ -22,15 +22,18 @@ import type {
   ProductImageInputDto,
   ProductOptionGroupInputDto,
   ProductOptionValueInputDto,
+  ProductStockInputDto,
   ProductStoneInputDto,
 } from './dto/product.dto';
 import { defaultGroupName, valueLabel } from './product.labels';
+import { assertStockMatchesOptions, saveStock } from './product.stock.save';
 import { optionKindError } from './product.stores';
 
 export interface ProductStructureInput {
   stones?: ProductStoneInputDto[];
   optionGroups?: ProductOptionGroupInputDto[];
   images?: ProductImageInputDto[];
+  stock?: ProductStockInputDto[];
 }
 
 type ChildTable =
@@ -40,8 +43,8 @@ type ChildTable =
   | typeof productImages;
 
 /**
- * Replaces the stones, option groups, and images of a product with the given
- * lists. Omitted lists are left unchanged.
+ * Replaces the stones, option groups, images, and ready pieces of a product
+ * with the given lists. Omitted lists are left unchanged.
  */
 export async function saveProductStructure(
   tx: DatabaseExecutor,
@@ -59,6 +62,12 @@ export async function saveProductStructure(
 
   if (input.images) {
     await saveImages(tx, productId, input.images);
+  }
+
+  if (input.stock) {
+    await saveStock(tx, productId, input.stock);
+  } else if (input.optionGroups) {
+    await assertStockMatchesOptions(tx, productId);
   }
 }
 
@@ -237,12 +246,18 @@ async function saveImages(
   productId: string,
   images: ProductImageInputDto[],
 ): Promise<void> {
-  const current = await idsOf(
-    tx
-      .select({ id: productImages.id })
-      .from(productImages)
-      .where(eq(productImages.productId, productId)),
-  );
+  const rows = await tx
+    .select({
+      id: productImages.id,
+      publicId: productImages.publicId,
+      width: productImages.width,
+      height: productImages.height,
+    })
+    .from(productImages)
+    .where(eq(productImages.productId, productId));
+  const saved = new Map(rows.map((row) => [row.id, row]));
+  const current = new Set(saved.keys());
+  images.forEach(assertImageSize);
   await assertNewIds(tx, productImages, current, images);
   const linked = images.flatMap((image) => image.optionValueId ?? []);
   const ownValues = linked.length
@@ -269,12 +284,20 @@ async function saveImages(
   const kept: string[] = [];
 
   for (const [index, image] of images.entries()) {
+    const before = image.id ? saved.get(image.id) : undefined;
+    // An editor that does not know the sizes must not erase them.
+    const size =
+      image.width == null && before?.publicId === image.publicId
+        ? before
+        : image;
     kept.push(
       await upsert(tx, productImages, current, image.id, {
         productId,
         publicId: image.publicId,
         url: image.url,
         alt: image.alt?.trim() || null,
+        width: size.width ?? null,
+        height: size.height ?? null,
         optionValueId: image.optionValueId ?? null,
         sortOrder: index,
       }),
@@ -289,6 +312,14 @@ async function saveImages(
         kept.length ? notInArray(productImages.id, kept) : undefined,
       ),
     );
+}
+
+export function assertImageSize(
+  image: Pick<ProductImageInputDto, 'width' | 'height'>,
+): void {
+  if ((image.width == null) !== (image.height == null)) {
+    throw new BadRequestException('Send width and height of an image together');
+  }
 }
 
 /** Print calculator fields of a value; each belongs to one Lab group kind. */

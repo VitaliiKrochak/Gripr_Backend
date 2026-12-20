@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -7,6 +9,7 @@ import {
   real,
   text,
   timestamp,
+  unique,
   uuid,
 } from 'drizzle-orm/pg-core';
 import type {
@@ -220,7 +223,6 @@ export const products = appSchema.table(
     availability: productAvailability('availability')
       .notNull()
       .default('made_to_order'),
-    stockQuantity: integer('stock_quantity').notNull().default(0),
     sortOrder: integer('sort_order').notNull().default(0),
     collectionSortOrder: integer('collection_sort_order').notNull().default(0),
     seoTitle: text('seo_title'),
@@ -365,6 +367,9 @@ export const productImages = appSchema.table(
     publicId: text('public_id').notNull(),
     url: text('url').notNull(),
     alt: text('alt'),
+    /** Pixels of the original; `null` for photos uploaded before they were stored. */
+    width: integer('width'),
+    height: integer('height'),
     optionValueId: uuid('option_value_id').references(() => optionValues.id, {
       onDelete: 'set null',
     }),
@@ -374,10 +379,35 @@ export const productImages = appSchema.table(
   (table) => [index('product_images_product_idx').on(table.productId)],
 );
 
+/**
+ * Ready pieces of a product, one row per choice. `option_value_ids` are the
+ * sorted ids of the chosen values without engraving, see `product.stock.ts`.
+ */
+export const productStock = appSchema.table(
+  'product_stock',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    optionValueIds: uuid('option_value_ids')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    quantity: integer('quantity').notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    unique('product_stock_choice').on(table.productId, table.optionValueIds),
+    check('product_stock_not_negative', sql`${table.quantity} >= 0`),
+  ],
+);
+
 export type Metal = typeof metals.$inferSelect;
 export type Gemstone = typeof gemstones.$inferSelect;
 export type FinishingOption = typeof finishingOptions.$inferSelect;
 export type ProductStone = typeof productStones.$inferSelect;
+export type ProductStock = typeof productStock.$inferSelect;
 export type Tag = typeof tags.$inferSelect;
 export type Collection = typeof collections.$inferSelect;
 export type Product = typeof products.$inferSelect;

@@ -12,6 +12,7 @@ import {
   Query,
 } from '@nestjs/common';
 import {
+  ApiBody,
   ApiCookieAuth,
   ApiCreatedResponse,
   ApiOkResponse,
@@ -27,6 +28,7 @@ import {
   PrintQuoteRequestDto,
   PrintRequestDto,
   PrintRequestPageDto,
+  SubmitPrintRequestDto,
   UpdatePrintRequestDto,
 } from '../dto/print.request.dto';
 import { PrintRequestsService } from '../print.requests.service';
@@ -103,14 +105,16 @@ export class PrivatePrintRequestsController {
   @ApiOperation({
     summary: 'Send the request to the Lab for a confirmed price',
     description:
-      'Needs at least one item, `rightsConfirmed`, and every model uploaded and measured (or awaiting staff measurement).',
+      'Needs at least one item, `rightsConfirmed`, and every model uploaded and measured (or awaiting staff measurement). The body is optional: the contact, kept when the request is sent again without one.',
   })
+  @ApiBody({ type: SubmitPrintRequestDto, required: false })
   @ApiOkResponse({ type: PrintRequestDto })
   submit(
     @CurrentUser() user: User,
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SubmitPrintRequestDto,
   ): Promise<PrintRequestDto> {
-    return this.requests.submit(user, id);
+    return this.requests.submit(user, id, dto);
   }
 
   @Post(':id/cancel')

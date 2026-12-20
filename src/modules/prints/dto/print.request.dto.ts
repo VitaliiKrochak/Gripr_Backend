@@ -25,6 +25,10 @@ import type {
   PrintFileStatus,
   PrintRequestStatus,
 } from '../../../integrations/database/database.schema';
+import {
+  RequestContactDetailsDto,
+  RequestContactDto,
+} from '../../../shared/contact/contact.dto';
 import { PaginationQueryDto } from '../../../shared/pagination/pagination.query.dto';
 import { PRINT_FINISHES } from '../print.settings';
 import type { PrintFinish } from '../print.settings';
@@ -104,6 +108,9 @@ export class CreatePrintRequestDto extends PrintRequestItemsInputDto {
 }
 
 export class UpdatePrintRequestDto extends CreatePrintRequestDto {}
+
+/** Everything is optional; sending again keeps the saved contact. */
+export class SubmitPrintRequestDto extends RequestContactDto {}
 
 export class PrintQuoteRequestDto {
   @IsArray()
@@ -224,7 +231,7 @@ export class PrintRequestItemDto extends PrintItemPriceDto {
   base: PrintBaseOptionDto | null;
 }
 
-export class PrintRequestDto {
+export class PrintRequestDto extends RequestContactDetailsDto {
   id: string;
   @ApiProperty({ enum: PRINT_REQUEST_STATUSES })
   status: PrintRequestStatus;
@@ -260,8 +267,18 @@ export class AdminPrintRequestItemDto extends PrintRequestItemDto {
   calculation: PrintCalculationDto | null;
 }
 
+export class PrintRequestCustomerDto {
+  id: string;
+  phone: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  /** Ordering without an account; `contactPhone` is not verified. */
+  isGuest: boolean;
+}
+
 export class AdminPrintRequestDto extends PrintRequestDto {
   customerId: string;
+  customer: PrintRequestCustomerDto;
   @ApiProperty({ type: [AdminPrintRequestItemDto] })
   declare items: AdminPrintRequestItemDto[];
 }

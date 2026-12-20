@@ -139,6 +139,15 @@ describe('Gripr Lab 3D modeling (e2e)', () => {
       productType: 'ring',
       labSpecification: { deliverable: 'file' },
     }).expect(400);
+    for (const store of [undefined, 'gripr']) {
+      const response = await create({ store, productType: 'miniature' }).expect(
+        400,
+      );
+      expect(response.body.message).toBe(
+        'A miniature cannot be requested from this store',
+      );
+    }
+
     await create({
       store: 'lab',
       productType: 'miniature',

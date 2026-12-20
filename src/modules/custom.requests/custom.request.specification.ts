@@ -128,6 +128,7 @@ export async function resolveSpecification(
       name: stone.gemstoneId
         ? gemstoneNames.get(stone.gemstoneId)!
         : stone.name.trim(),
+      cut: stone.cut ?? null,
       sizeMm: stone.sizeMm ?? null,
       quantity: stone.quantity,
       notes: text(stone.notes),

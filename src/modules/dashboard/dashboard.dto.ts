@@ -9,6 +9,14 @@ export class RevenueDto {
   last30Days: number;
 }
 
+export class LowStockDto {
+  productId: string;
+  productName: string;
+  /** Labels of the choice, e.g. `Срібло 925`, `17.5`. */
+  options: string[];
+  quantity: number;
+}
+
 export class DashboardSummaryDto {
   @ApiProperty({
     description: 'Number of orders in each status',
@@ -22,7 +30,10 @@ export class DashboardSummaryDto {
   /** Custom requests waiting for a first response. */
   newCustomRequests: number;
   publishedProducts: number;
-  /** Published in-stock products with at most one piece left. */
+  /** Published in-stock products with at most one piece left in total. */
   lowStockProducts: number;
+  /** Choices of published products with at most one ready piece; up to 20. */
+  lowStock: LowStockDto[];
+  /** Without guests. */
   customers: number;
 }

@@ -12,5 +12,9 @@ Key numbers for the admin home screen.
   - `newCustomRequests`: requests waiting for a first response.
   - `publishedProducts`.
   - `lowStockProducts`: published in-stock products with at most one piece
-    left.
-  - `customers`: customer profile count, shared by both stores.
+    left in total.
+  - `lowStock`: up to 20 choices of published products with no or one
+    [ready piece](catalog.md#ready-pieces): `productId`, `productName`,
+    `options` (labels), and `quantity`, lowest first. Choices that staff never
+    entered are not listed.
+  - `customers`: customer profile count without guests, shared by both stores.

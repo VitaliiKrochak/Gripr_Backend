@@ -11,8 +11,18 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { products, productType } from './catalog.schema';
-import { appSchema, ImageAsset, storeEnum, timestamps } from './common.schema';
-import type { JewelrySpecification, LabSpecification } from './common.schema';
+import {
+  appSchema,
+  contactColumns,
+  storeEnum,
+  timestamps,
+} from './common.schema';
+import type {
+  ImageAsset,
+  JewelrySpecification,
+  LabSpecification,
+  RequestImage,
+} from './common.schema';
 import { customers } from './customers.schema';
 import { orders, SelectedOption } from './orders.schema';
 import type { RevisionTerms } from './orders.schema';
@@ -79,8 +89,10 @@ export const customRequests = appSchema.table(
     /** A jewelry type for Gripr, a print type for Gripr Lab. */
     productType: productType('product_type').notNull(),
     description: text('description').notNull(),
+    ...contactColumns,
+    contactPhone: text('contact_phone'),
     referenceImages: jsonb('reference_images')
-      .$type<ImageAsset[]>()
+      .$type<RequestImage[]>()
       .notNull()
       .default([]),
     budgetMin: integer('budget_min'),
@@ -137,6 +149,8 @@ export const customProposals = appSchema.table(
     productionDaysMin: integer('production_days_min').notNull(),
     productionDaysMax: integer('production_days_max').notNull(),
     note: text('note'),
+    /** Pictures of what is proposed; each version keeps its own. */
+    images: jsonb('images').$type<ImageAsset[]>().notNull().default([]),
     customerResponse: text('customer_response'),
     respondedAt: timestamp('responded_at', { withTimezone: true }),
     createdBy: uuid('created_by'),

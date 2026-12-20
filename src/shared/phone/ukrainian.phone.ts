@@ -14,6 +14,15 @@ export function normalizeUkrainianPhone(value: string): string | null {
   return UKRAINIAN_PHONE.test(digits) ? digits : null;
 }
 
+/** Hides most of a number for logs: `380*******33`. */
+export function maskPhone(phone: string): string {
+  if (phone.length < 6) {
+    return '***';
+  }
+
+  return `${phone.slice(0, 3)}${'*'.repeat(phone.length - 5)}${phone.slice(-2)}`;
+}
+
 export function toE164(phone: string): string {
   return `+${phone}`;
 }

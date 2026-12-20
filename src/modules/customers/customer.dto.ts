@@ -1,5 +1,6 @@
 import {
   IsEmail,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
@@ -7,10 +8,14 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { ContactChoiceDto, ContactDto } from '../../shared/contact/contact.dto';
 
-export class CustomerDto {
+/** `contactMethod` and `contactValue` are the last choice. */
+export class CustomerDto extends ContactDto {
   /** Supabase Auth user id. */
   id: string;
+  /** Ordering without an account; their phone is not verified. */
+  isGuest: boolean;
   /** `380XXXXXXXXX`. */
   phone: string | null;
   firstName: string | null;
@@ -27,7 +32,16 @@ export class CustomerDto {
   updatedAt: Date;
 }
 
-export class UpdateCustomerDto {
+export class MergeGuestDto {
+  /** The guest session's own access token; ids are never accepted. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(5000)
+  guestAccessToken: string;
+}
+
+/** `contactMethod: null` clears the remembered contact. */
+export class UpdateCustomerDto extends ContactChoiceDto {
   @IsOptional()
   @IsString()
   @MaxLength(100)

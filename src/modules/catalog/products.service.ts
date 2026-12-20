@@ -27,6 +27,7 @@ import {
   collections,
   productImages,
   products,
+  productStock,
   productStones,
   productTags,
   tags,
@@ -46,6 +47,7 @@ import type {
 } from './dto/product.dto';
 import { ProductPricingService } from '../pricing/product.pricing.service';
 import { resolveProductPrint } from '../prints/print.context';
+import { totalStock } from './product.stock.query';
 import { storeOfType } from './product.stores';
 import { saveProductStructure, touchProduct } from './product.structure';
 
@@ -88,7 +90,7 @@ export class ProductsService {
           basePrice: products.basePrice,
           priceFrom: products.priceFrom,
           availability: products.availability,
-          stockQuantity: products.stockQuantity,
+          stockQuantity: totalStock,
           isHot: products.isHot,
           isNew: products.isNew,
           isFeatured: products.isFeatured,
@@ -121,7 +123,8 @@ export class ProductsService {
   }
 
   async create(dto: CreateProductDto): Promise<AdminProductDto> {
-    const { tagIds, stones, optionGroups, images, print, ...fields } = dto;
+    const { tagIds, stones, optionGroups, images, stock, print, ...fields } =
+      dto;
     const values = { ...fields, ...(await printField(this.db, null, print)) };
     const store = storeOfType(values.type);
     assertProductionDays(values.productionDaysMin, values.productionDaysMax);
@@ -139,6 +142,7 @@ export class ProductsService {
           stones,
           optionGroups,
           images,
+          stock,
         });
         await this.productPricing.refreshPrices(
           tx,
@@ -155,7 +159,8 @@ export class ProductsService {
 
   async update(id: string, dto: UpdateProductDto): Promise<AdminProductDto> {
     const current = await this.get(id);
-    const { tagIds, stones, optionGroups, images, print, ...fields } = dto;
+    const { tagIds, stones, optionGroups, images, stock, print, ...fields } =
+      dto;
     const values = { ...fields, ...(await printField(this.db, id, print)) };
     assertProductionDays(
       values.productionDaysMin ?? current.productionDaysMin,
@@ -187,7 +192,7 @@ export class ProductsService {
               ...publicationFields(values.status, current.publishedAt),
             })
             .where(eq(products.id, id));
-        } else if (stones || optionGroups || images) {
+        } else if (stones || optionGroups || images || stock) {
           await touchProduct(tx, id);
         }
 
@@ -199,6 +204,7 @@ export class ProductsService {
           stones,
           optionGroups,
           images,
+          stock,
         });
         await this.productPricing.refreshPrices(tx, eq(products.id, id));
 
@@ -368,6 +374,10 @@ export async function loadProductDetails(db: DatabaseExecutor, where: SQL) {
         with: { gemstone: true },
       },
       productTags: { with: { tag: true } },
+      stock: {
+        orderBy: [asc(productStock.createdAt), asc(productStock.id)],
+        columns: { id: true, optionValueIds: true, quantity: true },
+      },
       optionGroups: {
         orderBy: (groups) => [asc(groups.sortOrder), asc(groups.createdAt)],
         with: {
@@ -403,6 +413,7 @@ export async function loadProductDetails(db: DatabaseExecutor, where: SQL) {
 
   return {
     ...rest,
+    stockQuantity: rest.stock.reduce((sum, row) => sum + row.quantity, 0),
     tags: links
       .map((link) => link.tag)
       .sort((a, b) => a.sortOrder - b.sortOrder),

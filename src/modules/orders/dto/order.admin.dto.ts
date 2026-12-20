@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsDate,
   IsIn,
   IsOptional,
@@ -41,7 +42,16 @@ export class AdminOrderListQueryDto extends StorePageQueryDto {
   @IsDate()
   createdTo?: Date;
 
-  /** Order number or reference (`LAB-1043`), contact phone, or name. */
+  /**
+   * `true`: unpaid orders that hold a ready piece. They are never cancelled
+   * automatically; cancelling returns the piece to stock.
+   */
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' || value === true)
+  @IsBoolean()
+  holdsStock?: boolean;
+
+  /** Order number or reference (`LAB-1043`), contact phone, name, or Telegram username. */
   @IsOptional()
   @IsString()
   @MaxLength(100)

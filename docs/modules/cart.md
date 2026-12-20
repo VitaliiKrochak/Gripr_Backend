@@ -1,6 +1,6 @@
 # Cart module
 
-The signed-in customer's server-side cart. Every response is repriced from the
+The server-side cart of a customer or [guest](customers.md#guests). Every response is repriced from the
 current catalog, so prices and availability are always up to date.
 
 One cart holds products of both [stores](../architecture.md#stores), but it
@@ -37,8 +37,14 @@ with the current settings, printer, resin, and USD rate.
 
 A line becomes unavailable when the product is unpublished, an option is no
 longer available (including an inactive resin, or Lab printing without a
-printer), or there is not enough stock across all lines of an
-in-stock product. Checkout is refused until such lines are fixed or removed.
+printer), or a product sold only ready (`in_stock`) has no ready piece left for
+the line's choice. Checkout is refused until such lines are fixed or removed.
+
+`fromStock` is decided for the chosen options, not for the product: the line
+takes [ready pieces](catalog.md#ready-pieces) of exactly this choice, in the
+order the lines were added. A line is never split: when the pieces left do not
+cover its quantity, the whole line is made to order if the product allows it.
+A line from stock has no production time besides its engraving.
 
 Set discounts apply to every complete set in the cart: one unit of each
 published piece of a set collection gets the collection's

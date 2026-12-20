@@ -1,6 +1,7 @@
 # Delivery module
 
-Nova Poshta lookup for the checkout form. Routes require a signed-in customer
+Nova Poshta lookup for the checkout form. Routes require a signed-in customer or
+[guest](customers.md#guests)
 so the API key cannot be used anonymously.
 
 ## Routes

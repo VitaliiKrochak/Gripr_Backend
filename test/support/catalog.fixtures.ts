@@ -142,7 +142,7 @@ export async function createCatalog(server: App): Promise<CatalogFixture> {
     collectionId: collection.id,
     basePrice: 500_000,
     availability: 'in_stock',
-    stockQuantity: 2,
+    stock: [{ optionValueIds: [], quantity: 2 }],
   });
   const draft = await post<Product>('/api/products', {
     slug: 'secret-ring',

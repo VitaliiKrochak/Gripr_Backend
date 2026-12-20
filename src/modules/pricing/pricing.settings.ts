@@ -1,4 +1,8 @@
-import type { MetalFamily } from '../../integrations/database/database.schema';
+import { STONE_CUTS } from '../../integrations/database/database.schema';
+import type {
+  MetalFamily,
+  StoneCut,
+} from '../../integrations/database/database.schema';
 
 /** Market codes of the National Bank of Ukraine for precious metals. */
 export const SPOT_CODES = ['XAU', 'XAG', 'XPT', 'XPD'] as const;
@@ -28,20 +32,8 @@ export const SETTING_TYPES = [
 ] as const;
 export type SettingType = (typeof SETTING_TYPES)[number];
 
-export const STONE_CUTS = [
-  'round',
-  'oval',
-  'cushion',
-  'princess',
-  'emerald',
-  'baguette',
-  'pear',
-  'marquise',
-  'trillion',
-  'cabochon',
-  'fancy',
-] as const;
-export type StoneCut = (typeof STONE_CUTS)[number];
+export { STONE_CUTS };
+export type { StoneCut };
 
 export const SERVICE_CATEGORIES = [
   'wax_print',

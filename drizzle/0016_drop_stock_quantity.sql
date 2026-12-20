@@ -1,0 +1,1 @@
+ALTER TABLE "app"."products" DROP COLUMN "stock_quantity";

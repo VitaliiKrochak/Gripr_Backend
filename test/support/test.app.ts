@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { INestApplication } from '@nestjs/common';
@@ -14,6 +15,8 @@ import {
 } from '../../src/integrations/database/database.client';
 import * as schema from '../../src/integrations/database/database.schema';
 import { seedDatabase } from '../../src/integrations/database/database.seed';
+import { SupabaseAdminService } from '../../src/integrations/supabase/supabase.admin.service';
+import type { AnonymousUser } from '../../src/integrations/supabase/supabase.admin.service';
 import { SupabaseService } from '../../src/integrations/supabase/supabase.service';
 import { SupabaseStorageService } from '../../src/integrations/supabase/supabase.storage.service';
 import { TelegramGatewayService } from '../../src/integrations/telegram/telegram.gateway.service';
@@ -58,14 +61,35 @@ function user(id: string, phone: string, role?: string): User {
   };
 }
 
+function guest(id: string): User {
+  return { ...user(id, ''), phone: undefined, is_anonymous: true };
+}
+
 /** Access tokens accepted by the fake Supabase client, mapped to users. */
 export const USERS = {
   admin: user('00000000-0000-4000-8000-000000000001', '380500000001', 'admin'),
   customer: user('00000000-0000-4000-8000-000000000002', '380500000002'),
   otherCustomer: user('00000000-0000-4000-8000-000000000003', '380500000003'),
+  guest: guest('00000000-0000-4000-8000-000000000004'),
+  otherGuest: guest('00000000-0000-4000-8000-000000000005'),
 };
 
 export type TestUser = keyof typeof USERS;
+
+const addedUsers = new Map<string, User>();
+
+/** One more user of this test file: a guest, or a customer with a phone. */
+export function addUser(phone?: string): {
+  id: string;
+  token: string;
+  cookie: string;
+  user: User;
+} {
+  const id = randomUUID();
+  const added = phone ? user(id, phone) : guest(id);
+  addedUsers.set(id, added);
+  return { id, token: id, cookie: `access_token=${id}`, user: added };
+}
 
 export function cookieFor(testUser: TestUser): string {
   return `access_token=${testUser}`;
@@ -77,6 +101,11 @@ export interface TestContext {
   telegram: { isConfigured: jest.Mock; sendVerificationCode: jest.Mock };
   turboSms: { isConfigured: jest.Mock; sendHybrid: jest.Mock };
   storage: FakeStorage;
+  supabaseAdmin: {
+    isConfigured: jest.Mock<boolean, []>;
+    deleteUser: jest.Mock<Promise<void>, [string]>;
+    anonymousUsers: jest.Mock<Promise<AnonymousUser[]>, []>;
+  };
   overrides: Map<unknown, unknown>;
   close: () => Promise<void>;
 }
@@ -101,9 +130,14 @@ export async function createTestApp(
     isConfigured: jest.fn(() => true),
     sendHybrid: jest.fn(() => Promise.resolve()),
   };
+  const supabaseAdmin: TestContext['supabaseAdmin'] = {
+    isConfigured: jest.fn(() => true),
+    deleteUser: jest.fn<Promise<void>, [string]>(() => Promise.resolve()),
+    anonymousUsers: jest.fn(() => Promise.resolve([])),
+  };
   const supabase = {
     getUser: (token: string) => {
-      const found = USERS[token as TestUser];
+      const found = USERS[token as TestUser] ?? addedUsers.get(token);
       return found
         ? Promise.resolve(found)
         : Promise.reject(new Error('invalid token'));
@@ -115,6 +149,7 @@ export async function createTestApp(
     [SupabaseStorageService, storage],
     [DATABASE, db],
     [SupabaseService, supabase],
+    [SupabaseAdminService, supabaseAdmin],
     [TelegramGatewayService, telegram],
     [TurboSmsService, turboSms],
     ...extraOverrides,
@@ -138,6 +173,7 @@ export async function createTestApp(
     telegram,
     turboSms,
     storage,
+    supabaseAdmin,
     overrides,
     close: async () => {
       await app.close();

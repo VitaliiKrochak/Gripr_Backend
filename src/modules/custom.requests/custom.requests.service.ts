@@ -25,8 +25,13 @@ import type {
   CustomRequest,
   CustomRequestStatus,
 } from '../../integrations/database/database.schema';
+import {
+  resolveContact,
+  resolveRequestPhone,
+} from '../../shared/contact/contact.request';
 import { toOffset, toPage } from '../../shared/pagination/pagination';
 import type { PaginationQueryDto } from '../../shared/pagination/pagination.query.dto';
+import { withStoneCuts } from '../../shared/specification/jewelry.specification';
 import { ProductCatalogService } from '../catalog/product.catalog.service';
 import {
   configureProduct,
@@ -34,11 +39,12 @@ import {
 } from '../catalog/product.configuration';
 import { isJewelryType, storeOfType } from '../catalog/product.stores';
 import { CustomersService } from '../customers/customers.service';
-import { customerUploadFolder } from '../media/media.folders';
+import { customerUploadFolders } from '../media/media.folders';
 import { deliversPrint } from '../orders/order.modeling';
 import { OrdersService } from '../orders/orders.service';
 import { modelingPrice, revisionTerms } from '../prints/modeling.pricing';
 import { loadPrintContext } from '../prints/print.context';
+import { requestCover, withTopics } from './custom.request.images';
 import { labPrintOptions, resolveLabSpecification } from './custom.request.lab';
 import { resolveSpecification } from './custom.request.specification';
 import { canTransitionCustomRequest } from './custom.request.status';
@@ -66,6 +72,7 @@ const customerColumns = {
   phone: customers.phone,
   firstName: customers.firstName,
   lastName: customers.lastName,
+  isGuest: customers.isGuest,
 };
 
 @Injectable()
@@ -82,11 +89,18 @@ export class CustomRequestsService {
     user: User,
     dto: CreateCustomRequestDto,
   ): Promise<CustomRequestDto> {
-    const folder = customerUploadFolder(this.cloudinary, user.id);
+    const folders = await customerUploadFolders(
+      this.db,
+      this.cloudinary,
+      user.id,
+    );
 
     if (
       dto.referenceImages?.some(
-        (image) => !this.cloudinary.isOwnedAsset(image, folder),
+        (image) =>
+          !folders.some((folder) =>
+            this.cloudinary.isOwnedAsset(image, folder),
+          ),
       )
     ) {
       throw new BadRequestException(
@@ -108,8 +122,15 @@ export class CustomRequestsService {
       labSpecification,
       productId,
       optionValueIds,
+      referenceImages,
+      contactMethod,
+      contactValue,
+      contactPhone,
       ...values
     } = dto;
+
+    const phone = resolveRequestPhone(user, contactPhone);
+    const contact = resolveContact({ contactMethod, contactValue }, phone);
 
     if (store === 'lab') {
       if (!labSpecification) {
@@ -161,6 +182,9 @@ export class CustomRequestsService {
         .insert(customRequests)
         .values({
           ...values,
+          ...contact,
+          contactPhone: phone,
+          referenceImages: withTopics(referenceImages ?? []),
           store,
           productType,
           specification: resolved,
@@ -177,6 +201,7 @@ export class CustomRequestsService {
           customerId: user.id,
         })
         .returning();
+      await this.customers.rememberContact(tx, user.id, contact);
       return created;
     });
 
@@ -223,17 +248,26 @@ export class CustomRequestsService {
     id: string,
     dto: AcceptCustomRequestDto,
   ): Promise<CustomRequestDto> {
-    const contactPhone = this.orders.contactPhone(user, dto.contactPhone);
-
     await this.db.transaction(async (tx) => {
+      await this.customers.ensure(user, tx);
       const current = await this.findOwned(tx, user, id, true);
       this.assertTransition(current.status, 'accepted');
+      const contactPhone = this.orders.contactPhone(
+        user,
+        dto.contactPhone ?? current.contactPhone,
+      );
+      const chosen = resolveContact(dto, contactPhone);
+      const { contactMethod, contactValue } = chosen.contactMethod
+        ? chosen
+        : current;
       const proposal = await this.latestProposal(tx, id);
+      const cover =
+        requestCover(current.referenceImages) ?? proposal?.images[0];
       const common = {
         store: current.store,
         customerId: user.id,
-        contact: { ...dto, contactPhone },
-        imageUrl: current.referenceImages[0]?.url ?? null,
+        contact: { ...dto, contactPhone, contactMethod, contactValue },
+        imageUrl: cover?.url ?? null,
         productId: current.productId,
         productSlug: current.productSlug,
         selectedOptions: current.baseOptions,
@@ -287,6 +321,7 @@ export class CustomRequestsService {
         .update(customRequests)
         .set({ status: 'accepted', orderId })
         .where(eq(customRequests.id, id));
+      await this.customers.rememberContact(tx, user.id, chosen);
     });
 
     return this.getForCustomer(user, id);
@@ -439,6 +474,7 @@ export class CustomRequestsService {
     }
 
     const request = await this.find(this.db, eq(customRequests.id, id));
+    this.assertProposalImages(request, dto.images ?? []);
     const terms =
       request.store === 'lab'
         ? await this.labProposalTerms(request, dto)
@@ -479,6 +515,7 @@ export class CustomRequestsService {
         productionDaysMin: dto.productionDaysMin,
         productionDaysMax: dto.productionDaysMax,
         note: dto.note?.trim() || null,
+        images: dto.images ?? [],
         createdBy: adminId,
       });
       await tx
@@ -496,6 +533,29 @@ export class CustomRequestsService {
     });
 
     return this.get(id);
+  }
+
+  /** Staff upload pictures, or add one the customer sent. */
+  private assertProposalImages(
+    request: CustomRequest,
+    images: NonNullable<CreateProposalDto['images']>,
+  ): void {
+    const folder = this.cloudinary.folder('proposals');
+
+    if (
+      images.some(
+        (image) =>
+          !this.cloudinary.isOwnedAsset(image, folder) &&
+          !request.referenceImages.some(
+            ({ publicId, url }) =>
+              publicId === image.publicId && url === image.url,
+          ),
+      )
+    ) {
+      throw new BadRequestException(
+        'Proposal images must be uploaded to the proposals folder or come from this request',
+      );
+    }
   }
 
   private async griprProposalTerms(
@@ -714,7 +774,7 @@ export class CustomRequestsService {
       version: proposal.version,
       status: proposal.status,
       title: proposal.title,
-      specification: proposal.specification,
+      specification: withStoneCuts(proposal.specification),
       labSpecification: proposal.labSpecification,
       modelingHours: proposal.modelingHours,
       revisionTerms: proposal.revisionTerms,
@@ -726,6 +786,7 @@ export class CustomRequestsService {
       productionDaysMin: proposal.productionDaysMin,
       productionDaysMax: proposal.productionDaysMax,
       note: proposal.note,
+      images: proposal.images,
       customerResponse: proposal.customerResponse,
       respondedAt: proposal.respondedAt,
       createdAt: proposal.createdAt,
@@ -739,6 +800,8 @@ export class CustomRequestsService {
     const proposalDtos = proposals.map((proposal) =>
       this.toProposalDto(proposal),
     );
+
+    const cover = requestCover(request.referenceImages);
 
     return {
       id: request.id,
@@ -755,12 +818,16 @@ export class CustomRequestsService {
       baseOptions: request.baseOptions,
       productType: request.productType,
       description: request.description,
-      referenceImages: request.referenceImages,
+      referenceImages: withTopics(request.referenceImages),
+      coverImage: cover && { url: cover.url, alt: cover.alt ?? null },
+      contactMethod: request.contactMethod,
+      contactValue: request.contactValue,
+      contactPhone: request.contactPhone,
       budgetMin: request.budgetMin,
       budgetMax: request.budgetMax,
       desiredMetal: request.desiredMetal,
       ringSize: request.ringSize,
-      specification: request.specification,
+      specification: withStoneCuts(request.specification),
       labSpecification: request.labSpecification,
       quote:
         request.quotePrice === null

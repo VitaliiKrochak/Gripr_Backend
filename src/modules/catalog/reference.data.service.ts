@@ -1,5 +1,6 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { asc, eq, getTableColumns } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns } from 'drizzle-orm';
+import type { SQL } from 'drizzle-orm';
 import { DATABASE } from '../../integrations/database/database.client';
 import type { Database } from '../../integrations/database/database.client';
 import {
@@ -47,11 +48,11 @@ export class ReferenceDataService {
     private readonly productPricing: ProductPricingService,
   ) {}
 
-  listMetals(activeOnly = false): Promise<MetalDto[]> {
+  listMetals(activeOnly = false, where?: SQL): Promise<MetalDto[]> {
     return this.db
       .select(metalColumns)
       .from(metals)
-      .where(activeOnly ? eq(metals.isActive, true) : undefined)
+      .where(and(activeOnly ? eq(metals.isActive, true) : undefined, where))
       .orderBy(asc(metals.sortOrder), asc(metals.name));
   }
 
@@ -99,11 +100,11 @@ export class ReferenceDataService {
     found(row, 'Metal not found');
   }
 
-  listGemstones(activeOnly = false): Promise<GemstoneDto[]> {
+  listGemstones(activeOnly = false, where?: SQL): Promise<GemstoneDto[]> {
     return this.db
       .select()
       .from(gemstones)
-      .where(activeOnly ? eq(gemstones.isActive, true) : undefined)
+      .where(and(activeOnly ? eq(gemstones.isActive, true) : undefined, where))
       .orderBy(asc(gemstones.sortOrder), asc(gemstones.name));
   }
 
@@ -185,11 +186,11 @@ export class ReferenceDataService {
     found(row, 'Finishing option not found');
   }
 
-  listTags(store: Store): Promise<TagDto[]> {
+  listTags(store: Store, where?: SQL): Promise<TagDto[]> {
     return this.db
       .select()
       .from(tags)
-      .where(eq(tags.store, store))
+      .where(and(eq(tags.store, store), where))
       .orderBy(asc(tags.sortOrder), asc(tags.name));
   }
 

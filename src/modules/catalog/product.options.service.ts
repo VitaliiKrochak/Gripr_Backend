@@ -33,6 +33,7 @@ import type {
   UpdateOptionValueDto,
 } from './dto/product.dto';
 import { defaultGroupName, valueLabel } from './product.labels';
+import { assertStockMatchesOptions } from './product.stock.save';
 import { optionKindError } from './product.stores';
 import { printFields } from './product.structure';
 import { ProductPricingService } from '../pricing/product.pricing.service';
@@ -57,15 +58,19 @@ export class ProductOptionsService {
   ): Promise<OptionGroup> {
     const product = await this.findProduct(productId);
     assertOptionKind(product.type, dto.kind);
-    const [group] = await this.db
-      .insert(optionGroups)
-      .values({
-        ...dto,
-        name: dto.name?.trim() || defaultGroupName(dto.kind, product.type),
-        productId,
-      })
-      .returning();
-    return group;
+
+    return this.db.transaction(async (tx) => {
+      const [group] = await tx
+        .insert(optionGroups)
+        .values({
+          ...dto,
+          name: dto.name?.trim() || defaultGroupName(dto.kind, product.type),
+          productId,
+        })
+        .returning();
+      await assertStockMatchesOptions(tx, productId);
+      return group;
+    });
   }
 
   async updateGroup(
@@ -92,6 +97,7 @@ export class ProductOptionsService {
         })
         .where(this.groupWhere(productId, groupId))
         .returning();
+      await assertStockMatchesOptions(tx, productId);
       await this.productPricing.refreshPrices(tx, eq(products.id, productId));
       return updated;
     });
@@ -109,6 +115,7 @@ export class ProductOptionsService {
         .delete(optionGroups)
         .where(this.groupWhere(productId, groupId))
         .returning({ id: optionGroups.id });
+      await assertStockMatchesOptions(tx, productId);
       await this.productPricing.refreshPrices(tx, eq(products.id, productId));
       return deleted;
     });
@@ -204,6 +211,7 @@ export class ProductOptionsService {
           and(eq(optionValues.id, valueId), eq(optionValues.groupId, groupId)),
         )
         .returning({ id: optionValues.id });
+      await assertStockMatchesOptions(tx, productId);
       await this.productPricing.refreshPrices(tx, eq(products.id, productId));
       return deleted;
     });

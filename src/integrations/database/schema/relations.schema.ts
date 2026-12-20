@@ -8,6 +8,7 @@ import {
   optionValues,
   productImages,
   products,
+  productStock,
   productStones,
   productTags,
   tags,
@@ -38,6 +39,7 @@ export const productsRelations = relations(products, ({ one, many }) => ({
   images: many(productImages),
   optionGroups: many(optionGroups),
   stones: many(productStones),
+  stock: many(productStock),
   productTags: many(productTags),
   designCandidate: one(designCandidates, {
     fields: [products.id],
@@ -112,6 +114,13 @@ export const productStonesRelations = relations(productStones, ({ one }) => ({
   gemstone: one(gemstones, {
     fields: [productStones.gemstoneId],
     references: [gemstones.id],
+  }),
+}));
+
+export const productStockRelations = relations(productStock, ({ one }) => ({
+  product: one(products, {
+    fields: [productStock.productId],
+    references: [products.id],
   }),
 }));
 

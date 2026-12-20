@@ -12,6 +12,7 @@ import {
 } from 'class-validator';
 import { STORES } from '../../../integrations/database/database.schema';
 import type { Store } from '../../../integrations/database/database.schema';
+import { ContactChoiceDto } from '../../../shared/contact/contact.dto';
 
 export class DeliveryAddressDto {
   /** Nova Poshta city `Ref`. */
@@ -33,7 +34,7 @@ export class DeliveryAddressDto {
   warehouseName: string;
 }
 
-export class OrderContactDto {
+export class OrderContactDto extends ContactChoiceDto {
   @IsString()
   @MinLength(2)
   @MaxLength(150)

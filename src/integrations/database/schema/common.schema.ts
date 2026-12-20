@@ -1,4 +1,4 @@
-import { pgSchema, timestamp } from 'drizzle-orm/pg-core';
+import { pgSchema, text, timestamp } from 'drizzle-orm/pg-core';
 import type { PrintFinish } from '../../../modules/prints/print.settings';
 import type { JewelryProductType } from './catalog.schema';
 
@@ -24,11 +24,56 @@ export const timestamps = {
     .$onUpdate(() => new Date()),
 };
 
+/** How a customer wants to be contacted. */
+export const CONTACT_METHODS = ['phone', 'telegram', 'viber'] as const;
+export type ContactMethod = (typeof CONTACT_METHODS)[number];
+
+export const contactMethodEnum = appSchema.enum(
+  'contact_method',
+  CONTACT_METHODS,
+);
+
+/** Both `null` in older rows, which means a phone call. */
+export const contactColumns = {
+  contactMethod: contactMethodEnum('contact_method'),
+  /** `380XXXXXXXXX`, or a Telegram username without `@`. */
+  contactValue: text('contact_value'),
+};
+
 export interface ImageAsset {
   publicId: string;
   url: string;
   alt?: string;
 }
+
+/** What a reference image of a custom request shows. */
+export const REQUEST_IMAGE_TOPICS = [
+  'piece',
+  'stone',
+  'finish',
+  'other',
+] as const;
+export type RequestImageTopic = (typeof REQUEST_IMAGE_TOPICS)[number];
+
+export interface RequestImage extends ImageAsset {
+  /** Missing in requests from before topics existed: the piece. */
+  topic?: RequestImageTopic;
+}
+
+export const STONE_CUTS = [
+  'round',
+  'oval',
+  'cushion',
+  'princess',
+  'emerald',
+  'baguette',
+  'pear',
+  'marquise',
+  'trillion',
+  'cabochon',
+  'fancy',
+] as const;
+export type StoneCut = (typeof STONE_CUTS)[number];
 
 export const SPECIFICATION_MODES = ['specified', 'recommend', 'none'] as const;
 export type SpecificationMode = (typeof SPECIFICATION_MODES)[number];
@@ -42,6 +87,8 @@ export interface SpecificationChoice {
 export interface SpecificationStone {
   gemstoneId: string | null;
   name: string;
+  /** Missing in specifications saved before cuts existed. */
+  cut?: StoneCut | null;
   sizeMm: number | null;
   quantity: number;
   notes: string | null;

@@ -3,6 +3,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import type { User } from '@supabase/supabase-js';
@@ -12,6 +13,7 @@ import {
   count,
   desc,
   eq,
+  exists,
   gte,
   ilike,
   lt,
@@ -32,7 +34,7 @@ import {
   orders,
   orderStatusHistory,
   productionSteps,
-  products,
+  productStock,
 } from '../../integrations/database/database.schema';
 import type {
   JewelrySpecification,
@@ -44,10 +46,17 @@ import type {
   Store,
 } from '../../integrations/database/database.schema';
 import { qualified } from '../../integrations/database/database.sql';
+import type { Contact } from '../../shared/contact/contact';
+import {
+  resolveContact,
+  resolvePhone,
+} from '../../shared/contact/contact.request';
 import { toOffset, toPage } from '../../shared/pagination/pagination';
-import { normalizeUkrainianPhone } from '../../shared/phone/ukrainian.phone';
+import { withStoneCuts } from '../../shared/specification/jewelry.specification';
 import type { StorePageQueryDto } from '../../shared/store/store.query.dto';
 import { CartService } from '../cart/cart.service';
+import { stockValueIds } from '../catalog/product.stock';
+import { returnToStock } from '../catalog/product.stock.save';
 import { CustomersService } from '../customers/customers.service';
 import {
   cancelOrderPrints,
@@ -140,10 +149,13 @@ export interface LabModelingInput {
   printOptions: SelectedOption[];
 }
 
+/** Delivery details with the checked phone and contact. */
+export type OrderContact = OrderContactDto & Contact & { contactPhone: string };
+
 export interface CustomOrderInput {
   store?: Store;
   customerId: string;
-  contact: OrderContactDto & { contactPhone: string };
+  contact: OrderContact;
   productName: string;
   imageUrl: string | null;
   /** Catalog product a customization is based on. */
@@ -218,6 +230,8 @@ interface TransitionOptions {
 
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     private readonly cart: CartService,
@@ -226,6 +240,7 @@ export class OrdersService {
 
   async checkout(user: User, dto: CheckoutDto): Promise<OrderDto> {
     const contactPhone = this.contactPhone(user, dto.contactPhone);
+    const chosen = resolveContact(dto, contactPhone);
 
     const orderId = await this.db.transaction(async (tx) => {
       await this.customers.ensure(user, tx);
@@ -245,24 +260,23 @@ export class OrdersService {
 
       const stock = new Map<string, number>();
 
-      for (const line of cart.lines.filter((l) => l.fromStock)) {
-        stock.set(
-          line.input.productId,
-          (stock.get(line.input.productId) ?? 0) + line.input.quantity,
-        );
+      for (const { stockId, input } of cart.lines) {
+        if (stockId) {
+          stock.set(stockId, (stock.get(stockId) ?? 0) + input.quantity);
+        }
       }
 
-      for (const [productId, quantity] of stock) {
+      for (const [stockId, quantity] of inLockOrder(stock)) {
         const reserved = await tx
-          .update(products)
-          .set({ stockQuantity: sql`${products.stockQuantity} - ${quantity}` })
+          .update(productStock)
+          .set({ quantity: sql`${productStock.quantity} - ${quantity}` })
           .where(
             and(
-              eq(products.id, productId),
-              gte(products.stockQuantity, quantity),
+              eq(productStock.id, stockId),
+              gte(productStock.quantity, quantity),
             ),
           )
-          .returning({ id: products.id });
+          .returning({ id: productStock.id });
 
         if (!reserved.length) {
           throw new ConflictException('Stock has changed; review the cart');
@@ -275,7 +289,7 @@ export class OrdersService {
           kind: 'catalog',
           store: dto.store,
           customerId: user.id,
-          ...this.contactColumns(dto, contactPhone),
+          ...this.contactColumns({ ...dto, ...chosen, contactPhone }),
           subtotal: cart.subtotal,
           discount: cart.discount,
           total: cart.total,
@@ -294,6 +308,7 @@ export class OrdersService {
           selectedOptions: line.configuration!.selectedOptions,
           engravingText: line.configuration!.engravingText,
           fromStock: line.fromStock,
+          productStockId: line.stockId,
           quantity: line.input.quantity,
           unitPrice: line.unitPrice,
           discount: line.discount,
@@ -315,6 +330,7 @@ export class OrdersService {
       });
       await this.cart.clear(user.id, dto.store, tx);
       await this.saveDefaults(tx, user.id, dto);
+      await this.customers.rememberContact(tx, user.id, chosen);
 
       return order.id;
     });
@@ -340,7 +356,7 @@ export class OrdersService {
           ? newOrderModeling(input.lab.deliverable, input.lab.terms)
           : null,
         customerId: input.customerId,
-        ...this.contactColumns(input.contact, input.contact.contactPhone),
+        ...this.contactColumns(input.contact),
         status: pricing.status,
         subtotal: pricing.total,
         total: pricing.total,
@@ -536,8 +552,8 @@ export class OrdersService {
     return order;
   }
 
-  contactPhone(user: User, requested?: string): string {
-    const phone = normalizeUkrainianPhone(requested ?? user.phone ?? '');
+  contactPhone(user: User, requested?: string | null): string {
+    const phone = resolvePhone(requested, user.phone);
 
     if (!phone) {
       throw new BadRequestException(
@@ -612,14 +628,33 @@ export class OrdersService {
     if (query.createdTo) {
       conditions.push(lt(orders.createdAt, query.createdTo));
     }
+    if (query.holdsStock) {
+      conditions.push(
+        eq(orders.status, 'pending_payment'),
+        eq(orders.paidAmount, 0),
+        exists(
+          this.db
+            .select({ id: orderItems.id })
+            .from(orderItems)
+            .where(
+              and(
+                eq(orderItems.orderId, qualified(orders.id)),
+                eq(orderItems.fromStock, true),
+              ),
+            ),
+        ),
+      );
+    }
     if (query.q) {
       const q = query.q.trim();
       const pattern = `%${q}%`;
+      const username = q.replace(/^@/, '');
       const reference = parseOrderReference(q);
       conditions.push(
         or(
           ilike(orders.contactPhone, pattern),
           ilike(orders.contactName, pattern),
+          username ? ilike(orders.contactValue, `%${username}%`) : undefined,
           reference && (!reference.store || reference.store === query.store)
             ? eq(orders.number, reference.number)
             : undefined,
@@ -634,8 +669,12 @@ export class OrdersService {
           ...this.summaryColumns(),
           contactName: orders.contactName,
           contactPhone: orders.contactPhone,
+          contactMethod: orders.contactMethod,
+          contactValue: orders.contactValue,
+          isGuest: customers.isGuest,
         })
         .from(orders)
+        .innerJoin(customers, eq(customers.id, orders.customerId))
         .where(where)
         .orderBy(desc(orders.createdAt))
         .limit(query.pageSize)
@@ -766,30 +805,55 @@ export class OrdersService {
     });
 
     if (to === 'cancelled') {
-      await this.restock(tx, order.id);
+      await this.restock(tx, order);
       await cancelOrderPrints(tx, order.id);
     }
   }
 
-  private async restock(tx: DatabaseExecutor, orderId: string): Promise<void> {
+  /** Returns ready pieces to the choice they were taken from. */
+  private async restock(tx: DatabaseExecutor, order: Order): Promise<void> {
     const items = await tx
       .select({
         productId: orderItems.productId,
+        stockId: orderItems.productStockId,
+        selectedOptions: orderItems.selectedOptions,
         quantity: orderItems.quantity,
       })
       .from(orderItems)
       .where(
-        and(eq(orderItems.orderId, orderId), eq(orderItems.fromStock, true)),
+        and(eq(orderItems.orderId, order.id), eq(orderItems.fromStock, true)),
       );
 
-    for (const item of items) {
-      if (item.productId) {
-        await tx
-          .update(products)
-          .set({
-            stockQuantity: sql`${products.stockQuantity} + ${item.quantity}`,
-          })
-          .where(eq(products.id, item.productId));
+    const known = new Map<string, number>();
+
+    for (const { stockId, quantity } of items) {
+      if (stockId) {
+        known.set(stockId, (known.get(stockId) ?? 0) + quantity);
+      }
+    }
+
+    for (const [stockId, quantity] of inLockOrder(known)) {
+      await tx
+        .update(productStock)
+        .set({ quantity: sql`${productStock.quantity} + ${quantity}` })
+        .where(eq(productStock.id, stockId));
+    }
+
+    // Orders from before stock was kept by choice, or the row was deleted.
+    for (const item of items.filter((row) => !row.stockId)) {
+      const returned =
+        item.productId !== null &&
+        (await returnToStock(
+          tx,
+          item.productId,
+          stockValueIds(item.selectedOptions),
+          item.quantity,
+        ));
+
+      if (!returned) {
+        this.logger.warn(
+          `Order ${order.number}: ${item.quantity} ready piece(s) were not returned, the choice is no longer offered`,
+        );
       }
     }
   }
@@ -834,11 +898,13 @@ export class OrdersService {
       .where(eq(customers.id, customerId));
   }
 
-  private contactColumns(dto: OrderContactDto, contactPhone: string) {
+  private contactColumns(dto: OrderContact) {
     return {
       contactName: dto.contactName,
-      contactPhone,
+      contactPhone: dto.contactPhone,
       contactEmail: dto.contactEmail ?? null,
+      contactMethod: dto.contactMethod,
+      contactValue: dto.contactValue,
       deliveryCityRef: dto.delivery.cityRef,
       deliveryCityName: dto.delivery.cityName,
       deliveryWarehouseRef: dto.delivery.warehouseRef,
@@ -867,7 +933,13 @@ export class OrdersService {
       where,
       with: {
         customer: {
-          columns: { id: true, phone: true, firstName: true, lastName: true },
+          columns: {
+            id: true,
+            phone: true,
+            firstName: true,
+            lastName: true,
+            isGuest: true,
+          },
         },
         items: {
           orderBy: [asc(orderItems.createdAt), asc(orderItems.productName)],
@@ -902,7 +974,14 @@ export class OrdersService {
       .where(eq(customRequests.orderId, order.id))
       .limit(1);
 
-    return { ...order, customRequestId: request?.id ?? null };
+    return {
+      ...order,
+      items: order.items.map((item) => ({
+        ...item,
+        specification: withStoneCuts(item.specification),
+      })),
+      customRequestId: request?.id ?? null,
+    };
   }
 
   private toCustomerDto(
@@ -914,7 +993,7 @@ export class OrdersService {
       ...withReference(rest),
       nextPayment: nextPayment(order),
       modeling: toModelingDto(order.modeling),
-      items: order.items.map((item) => ({
+      items: order.items.map(({ productStockId: _stock, ...item }) => ({
         ...item,
         productionSteps: item.productionSteps
           .filter((step) => step.visibleToCustomer)
@@ -944,6 +1023,11 @@ export class OrdersService {
       })),
     };
   }
+}
+
+/** Rows are always locked in the order of their ids, so orders cannot deadlock. */
+function inLockOrder(stock: Map<string, number>): Array<[string, number]> {
+  return [...stock].sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
 function withReference<T extends { store: Store; number: number }>(

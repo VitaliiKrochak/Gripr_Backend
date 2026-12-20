@@ -106,6 +106,48 @@
       "when": 1794347198458,
       "tag": "0014_design_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797702915515,
+      "tag": "0015_product_stock",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797702917545,
+      "tag": "0016_drop_stock_quantity",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797703377263,
+      "tag": "0017_image_sizes",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797703880631,
+      "tag": "0018_contact_method",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797704289376,
+      "tag": "0019_guests",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797704607974,
+      "tag": "0020_proposal_images",
+      "breakpoints": true
     }
   ]
 }

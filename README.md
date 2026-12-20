@@ -63,6 +63,13 @@ $ npm run db:migrate
 $ npm run db:seed
 ```
 
+Product photos uploaded before their sizes were stored have none. Fill them in
+from Cloudinary once; the command can be run again:
+
+```bash
+$ npm run db:image-sizes
+```
+
 After changing `src/integrations/database/schema/*.schema.ts`, generate a new
 migration with `npm run db:generate` and commit the files in `drizzle/`.
 
@@ -74,7 +81,35 @@ migration with `npm run db:generate` and commit the files in `drizzle/`.
    `SUPABASE_SMS_HOOK_SECRET`.
 3. Configure at least one delivery channel: `TELEGRAM_GATEWAY_TOKEN` (Telegram
    Gateway API) and/or `TURBOSMS_TOKEN` with an approved `TURBOSMS_SENDER`
-   (Viber with SMS fallback). Telegram is tried first.
+   (Viber with SMS fallback; the sender defaults to `TurboSMS`). Telegram is
+   tried first. Without a channel the API logs a warning at start.
+4. Set the code lifetime in Supabase to 300 seconds.
+
+Supabase cannot reach `localhost`, so use test numbers for local work:
+Authentication → Sign In / Providers → Phone → **Test phone numbers and OTPs**,
+for example `380501112233=123456` with a "valid until" date. No message is sent
+for them. Remove them before launch: anyone who knows the code can sign in.
+
+"Error sending confirmation OTP to provider" means the Send SMS hook is missing
+or turned off, or the date of the test number has passed; see
+[`docs/modules/auth.md`](docs/modules/auth.md#troubleshooting).
+
+### Ordering without signing in
+
+Guests are anonymous Supabase users that the Next.js server creates. In the
+Supabase dashboard:
+
+1. Allow anonymous sign-ins.
+2. Turn on IP forwarding and give the Next.js server a secret key. Supabase
+   allows 30 anonymous sign-ins an hour for one IP address by default; without
+   forwarding all visitors share the address of the server.
+3. Create a Cloudflare Turnstile key against bots.
+4. Check that no policy gives the `authenticated` role direct access to tables
+   or Storage: guests have that role.
+
+Set `SUPABASE_SECRET_KEY` for this API, so the nightly cleanup can delete the
+users of old guests (see
+[`docs/modules/customers.md`](docs/modules/customers.md#cleanup)).
 
 ### Administrators
 
@@ -97,7 +132,8 @@ the admin endpoints.
 - Fiscal receipts (required in production): set up the ПРРО in the LiqPay
   dashboard and set `LIQPAY_RRO_GOOD_ID` (and `LIQPAY_LAB_RRO_GOOD_ID`); see
   [`docs/modules/payments.md`](docs/modules/payments.md#fiscal-receipts).
-- Gripr Lab model files (optional): `SUPABASE_SECRET_KEY`, the server-only
+- Gripr Lab model files and the removal of old guests (optional):
+  `SUPABASE_SECRET_KEY`, the server-only
   Supabase secret key (Project Settings → API keys). The API creates the
   private `lab-models` bucket (50 MB per file) on the first upload; without
   the key, model uploads answer `503`. The Free plan allows 1 GB of storage,

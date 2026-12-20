@@ -13,9 +13,13 @@ orders belong to the store of their request; Gripr Lab custom orders are
 - `POST /api/customers/me/orders` (`201`): checkout. Body: `store` (`gripr`
   by default), `contactName`,
   optional `contactPhone` (defaults to the sign-in phone), `contactEmail`,
+  optional `contactMethod` and `contactValue` (see
+  [preferred contact](customers.md#preferred-contact)),
   `delivery` (`cityRef`, `cityName`, `warehouseRef`, `warehouseName` from the
   [delivery lookup](delivery.md)), `comment`, and `saveAsDefault` (stores the
   delivery on the profile).
+- `POST /api/customers/me/claim-order`: adds a guest order to the account (see
+  [guest orders](#guest-orders)).
 - `GET /api/customers/me/orders?store=`: paginated summaries of one store
   (`gripr` by default).
 - `GET /api/customers/me/orders/:id`: details with items, the customer-visible
@@ -35,8 +39,9 @@ orders belong to the store of their request; Gripr Lab custom orders are
   order delivers (see [below](#gripr-lab-modeling)).
 
 Checkout runs in one transaction: it reprices the store's cart lines, refuses
-unavailable lines (`409`) or an empty cart (`400`), reserves stock for
-in-stock pieces, stores an immutable snapshot of each item, and removes the
+unavailable lines (`409`) or an empty cart (`400`), takes
+[ready pieces](catalog.md#ready-pieces) from the exact stock row (`409`
+`Stock has changed; review the cart` when another order was faster), stores an immutable snapshot of each item, and removes the
 checked-out lines; lines of the other store stay in the cart. A Lab checkout
 also orders the confirmed [print requests](prints.md#print-requests) in the
 cart: each model becomes an item with `itemKind: "print"`, its
@@ -49,12 +54,33 @@ or `model` (the 3D model of a [Gripr Lab modeling order](#gripr-lab-modeling)
 and its paid revisions). The order
 starts as `pending_payment`; pay it through [payments](payments.md).
 
+## Guest orders
+
+[Guests](customers.md#guests) see their orders in the same browser. On another
+device a signed-in customer adds one with `POST /api/customers/me/claim-order`
+and `{ "number": "GR-1042" }` (or `"1042"`); the answer is the order.
+
+- The order must belong to a guest, and its contact phone must equal the
+  verified phone of the account. Every other case answers the same `404`, so
+  order numbers cannot be explored. A number in another format is `400`, and an
+  order the customer already has is simply returned.
+- Five failures within an hour lead to `429`, also for a correct number.
+- The order moves with its custom and print requests, their model files, and
+  their conversations. Everything else stays with the guest.
+
+Orders are never attached by phone alone: a guest may mistype the number, and a
+stranger would see the name and address.
+
 ## Admin routes
 
-- `GET /api/orders?store=&status=&kind=&createdFrom=&createdTo=&q=`: orders
-  of one store (`gripr` by default). `q` matches the order number or
+- `GET /api/orders?store=&status=&kind=&createdFrom=&createdTo=&holdsStock=&q=`:
+  orders of one store (`gripr` by default). `q` matches the order number or
   reference (`1043`, `LAB-1043`; a reference of the other store finds
-  nothing), contact phone, or contact name.
+  nothing), contact phone, contact name, or Telegram username (with or
+  without `@`). `holdsStock=true` finds unpaid orders that hold a
+  [ready piece](catalog.md#ready-pieces): they are never cancelled
+  automatically, and staff cancel them to return the piece. `isGuest` marks
+  orders of [guests](customers.md#guests), whose phone is not verified.
 - `GET /api/orders/:id`: full details, internal note, provider payment data,
   hidden production steps, and `allowedTransitions`.
 - `PATCH /api/orders/:id/status` with `{ "status", "note"? }`: the note is
@@ -94,7 +120,10 @@ cancelled                   -> refunded
 - `modeling -> awaiting_model_payment` needs an unpaid part of the model
   price (a paid revision); `model_review -> completed` is only for fully paid
   orders of a model file without production.
-- Cancelling returns reserved stock.
+- Cancelling returns ready pieces to the stock row they came from
+  (`productStockId`, shown to staff only). If the row is gone, they return to
+  the same choice; if the product no longer offers it, the order is still
+  cancelled and the API logs a warning.
 - Every change is written to the status history with the author.
 
 Order kinds are `catalog` (from the cart) and `custom` (from an accepted

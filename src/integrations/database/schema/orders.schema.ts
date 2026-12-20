@@ -8,8 +8,13 @@ import {
   timestamp,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { products } from './catalog.schema';
-import { appSchema, storeEnum, timestamps } from './common.schema';
+import { products, productStock } from './catalog.schema';
+import {
+  appSchema,
+  contactColumns,
+  storeEnum,
+  timestamps,
+} from './common.schema';
 import type { JewelrySpecification, ModelDeliverable } from './common.schema';
 import { customers } from './customers.schema';
 
@@ -157,6 +162,8 @@ export const orders = appSchema.table(
     contactName: text('contact_name').notNull(),
     contactPhone: text('contact_phone').notNull(),
     contactEmail: text('contact_email'),
+    /** A copy, so a later profile change does not rewrite the order. */
+    ...contactColumns,
     deliveryCityRef: text('delivery_city_ref').notNull(),
     deliveryCityName: text('delivery_city_name').notNull(),
     deliveryWarehouseRef: text('delivery_warehouse_ref').notNull(),
@@ -216,6 +223,10 @@ export const orderItems = appSchema.table(
     specification: jsonb('specification').$type<JewelrySpecification>(),
     /** Taken from ready stock; returned to stock if the order is cancelled. */
     fromStock: boolean('from_stock').notNull().default(false),
+    /** The stock row the pieces were taken from. */
+    productStockId: uuid('product_stock_id').references(() => productStock.id, {
+      onDelete: 'set null',
+    }),
     quantity: integer('quantity').notNull(),
     unitPrice: integer('unit_price').notNull(),
     discount: integer('discount').notNull().default(0),

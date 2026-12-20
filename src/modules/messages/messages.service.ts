@@ -17,7 +17,7 @@ import {
   productionStages,
 } from '../../integrations/database/database.schema';
 import type { MessageAuthorRole } from '../../integrations/database/database.schema';
-import { customerUploadFolder } from '../media/media.folders';
+import { customerUploadFolders } from '../media/media.folders';
 import type { CreateMessageDto, MessageDto } from './message.dto';
 
 /** Who is reading or writing; customers only reach their own threads. */
@@ -116,13 +116,16 @@ export class MessagesService {
       throw new BadRequestException('Write a message or attach a file');
     }
 
-    const folder =
+    const folders =
       author.role === 'customer'
-        ? customerUploadFolder(this.cloudinary, author.id)
-        : this.cloudinary.folder();
+        ? await customerUploadFolders(this.db, this.cloudinary, author.id)
+        : [this.cloudinary.folder()];
 
     if (
-      attachments.some((file) => !this.cloudinary.isOwnedAsset(file, folder))
+      attachments.some(
+        (file) =>
+          !folders.some((folder) => this.cloudinary.isOwnedAsset(file, folder)),
+      )
     ) {
       throw new BadRequestException(
         'Attachments must be uploaded with your upload signature',

@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { TelegramGatewayService } from '../../integrations/telegram/telegram.gateway.service';
 import type { TurboSmsService } from '../../integrations/turbosms/turbosms.service';
 import { OtpDeliveryService } from './otp.delivery.service';
@@ -27,6 +28,23 @@ describe('OtpDeliveryService', () => {
 
     return { service, telegram, turboSms };
   }
+
+  it('warns at start only when no channel is configured', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+    create({ turboConfigured: false }).service.onModuleInit();
+    create({ telegramConfigured: false }).service.onModuleInit();
+    expect(warn).not.toHaveBeenCalled();
+
+    create({
+      telegramConfigured: false,
+      turboConfigured: false,
+    }).service.onModuleInit();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('TELEGRAM_GATEWAY_TOKEN'),
+    );
+    warn.mockRestore();
+  });
 
   it('prefers Telegram', async () => {
     const { service, telegram, turboSms } = create({});

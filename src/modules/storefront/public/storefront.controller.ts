@@ -51,7 +51,10 @@ export class PublicStorefrontController {
   }
 
   @Get('filters')
-  @ApiOperation({ summary: 'Values available for catalog filters' })
+  @ApiOperation({
+    summary:
+      'Catalog filter values that find at least one published product of the store',
+  })
   @ApiOkResponse({ type: StorefrontFiltersDto })
   filters(@Query() query: StoreQueryDto): Promise<StorefrontFiltersDto> {
     return this.storefront.filters(query.store);

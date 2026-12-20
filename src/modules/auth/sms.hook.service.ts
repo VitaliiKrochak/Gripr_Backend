@@ -1,5 +1,14 @@
-import { HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { normalizeUkrainianPhone } from '../../shared/phone/ukrainian.phone';
+import {
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+import {
+  maskPhone,
+  normalizeUkrainianPhone,
+} from '../../shared/phone/ukrainian.phone';
 import { SMS_HOOK_CONFIG } from './auth.config';
 import type { SmsHookConfig } from './auth.config';
 import { OtpDeliveryService } from './otp.delivery.service';
@@ -13,6 +22,8 @@ function hookError(status: HttpStatus, message: string): HttpException {
 
 @Injectable()
 export class SmsHookService {
+  private readonly logger = new Logger(SmsHookService.name);
+
   constructor(
     @Inject(SMS_HOOK_CONFIG) private readonly config: SmsHookConfig,
     private readonly otpDelivery: OtpDeliveryService,
@@ -43,7 +54,10 @@ export class SmsHookService {
         payload.sms.otp,
         this.config.otpTtlSeconds,
       );
-    } catch {
+    } catch (error) {
+      this.logger.error(
+        `Sign-in code for ${maskPhone(phone)} was not delivered: ${(error as Error).message}`,
+      );
       throw hookError(
         HttpStatus.SERVICE_UNAVAILABLE,
         'The verification code could not be delivered',

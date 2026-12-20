@@ -12,6 +12,21 @@ export interface UploadSignature {
   uploadUrl: string;
 }
 
+export interface ImageSize {
+  width: number;
+  height: number;
+}
+
+/** The hourly limit of the Admin API is used up until `resetAt`. */
+export class CloudinaryRateLimitError extends Error {
+  constructor(readonly resetAt: Date) {
+    super('Cloudinary Admin API limit reached');
+  }
+}
+
+const ADMIN_RATE_LIMITED = 420;
+const HOUR_MS = 60 * 60 * 1000;
+
 @Injectable()
 export class CloudinaryService {
   constructor(
@@ -45,7 +60,7 @@ export class CloudinaryService {
   async uploadFromUrl(
     url: string,
     folder: string,
-  ): Promise<{ publicId: string; url: string }> {
+  ): Promise<{ publicId: string; url: string } & Partial<ImageSize>> {
     const timestamp = Math.floor(Date.now() / 1000);
     const body = new URLSearchParams({
       file: url,
@@ -61,6 +76,8 @@ export class CloudinaryService {
     const payload = (await response.json()) as {
       public_id?: string;
       secure_url?: string;
+      width?: number;
+      height?: number;
       error?: { message?: string };
     };
 
@@ -70,7 +87,56 @@ export class CloudinaryService {
       );
     }
 
-    return { publicId: payload.public_id, url: payload.secure_url };
+    return {
+      publicId: payload.public_id,
+      url: payload.secure_url,
+      ...(payload.width && payload.height
+        ? { width: payload.width, height: payload.height }
+        : {}),
+    };
+  }
+
+  /**
+   * Sizes of up to 100 uploaded images by public id, from the Admin API.
+   * Unknown images are left out.
+   */
+  async imageSizes(publicIds: string[]): Promise<Map<string, ImageSize>> {
+    const query = new URLSearchParams(
+      publicIds.map((id) => ['public_ids[]', id]),
+    );
+    const payload = (await this.admin('GET', `?${query.toString()}`)) as {
+      resources?: Array<{
+        public_id: string;
+        width?: number;
+        height?: number;
+      }>;
+    };
+    const sizes = new Map<string, ImageSize>();
+
+    for (const { public_id, width, height } of payload.resources ?? []) {
+      if (width && height) {
+        sizes.set(public_id, { width, height });
+      }
+    }
+
+    return sizes;
+  }
+
+  /** Deletes every image below `folder`, 1000 per call. */
+  async deleteFolder(folder: string): Promise<void> {
+    let cursor: string | undefined;
+
+    do {
+      const query = new URLSearchParams({
+        prefix: `${folder}/`,
+        ...(cursor ? { next_cursor: cursor } : {}),
+      });
+      const payload = (await this.admin('DELETE', `?${query.toString()}`)) as {
+        partial?: boolean;
+        next_cursor?: string;
+      };
+      cursor = payload.partial ? payload.next_cursor : undefined;
+    } while (cursor);
   }
 
   async destroy(publicId: string): Promise<void> {
@@ -101,6 +167,38 @@ export class CloudinaryService {
       ) &&
       asset.url.includes(`/${asset.publicId}`)
     );
+  }
+
+  /** Admin API call on uploaded images, authorized with the API secret. */
+  private async admin(
+    method: 'GET' | 'DELETE',
+    query: string,
+  ): Promise<unknown> {
+    const { cloudName, apiKey, apiSecret } = this.config;
+    const response = await fetch(
+      `https://api.cloudinary.com/v1_1/${cloudName}/resources/image/upload${query}`,
+      {
+        method,
+        headers: {
+          authorization: `Basic ${Buffer.from(`${apiKey}:${apiSecret}`).toString('base64')}`,
+        },
+      },
+    );
+
+    if (response.status === ADMIN_RATE_LIMITED) {
+      const reset = Date.parse(
+        response.headers.get('x-featureratelimit-reset') ?? '',
+      );
+      throw new CloudinaryRateLimitError(
+        new Date(Number.isNaN(reset) ? Date.now() + HOUR_MS : reset),
+      );
+    }
+
+    if (!response.ok) {
+      throw new Error(`Cloudinary Admin API failed: ${response.status}`);
+    }
+
+    return response.json();
   }
 
   private sign(params: Record<string, string | number>): string {

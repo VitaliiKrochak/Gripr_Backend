@@ -11,7 +11,7 @@ function product(
     productionDaysMin: 5,
     productionDaysMax: 7,
     availability: 'made_to_order',
-    stockQuantity: 0,
+    stock: [],
     optionGroups: [],
     ...overrides,
   };
@@ -25,7 +25,7 @@ describe('priceCart', () => {
   const ring = product('ring', 10_000);
   const earrings = product('earrings', 20_000, {
     availability: 'in_stock',
-    stockQuantity: 1,
+    stock: [{ id: 'stock', optionValueIds: [], quantity: 1 }],
     productionDaysMin: 0,
     productionDaysMax: 1,
   });
@@ -75,6 +75,70 @@ describe('priceCart', () => {
     ]);
     expect(cart).toMatchObject({
       total: 10_000,
+      hasUnavailableItems: true,
+    });
+  });
+
+  it('gives ready pieces to lines in order, engraved or not', () => {
+    const option = (id: string, kind: 'size' | 'engraving', days = 0) => ({
+      id: `${id}-group`,
+      name: id,
+      kind,
+      isRequired: false,
+      values: [
+        {
+          id,
+          label: id,
+          priceDelta: 0,
+          productionDaysDelta: days,
+          isDefault: false,
+          isAvailable: true,
+        },
+      ],
+    });
+    const sized = (availability: CartProduct['availability']) =>
+      product('sized', 1_000, {
+        availability,
+        optionGroups: [option('16', 'size'), option('text', 'engraving', 2)],
+        stock: [{ id: 'row', optionValueIds: ['16'], quantity: 2 }],
+      });
+    const lines = [
+      { ...line('a', 'sized'), optionValueIds: ['16'] },
+      {
+        ...line('b', 'sized'),
+        optionValueIds: ['16', 'text'],
+        engravingText: 'Назавжди',
+      },
+      { ...line('c', 'sized'), optionValueIds: ['16'] },
+    ];
+
+    const made = priceCart(
+      lines,
+      new Map([['sized', sized('made_to_order')]]),
+      [],
+    );
+    expect(
+      made.lines.map((l) => [
+        l.stockId,
+        l.configuration?.productionDaysMin,
+        l.unavailableReason,
+      ]),
+    ).toEqual([
+      ['row', 0, null],
+      ['row', 2, null],
+      [null, 5, null],
+    ]);
+
+    const readyOnly = priceCart(
+      lines,
+      new Map([['sized', sized('in_stock')]]),
+      [],
+    );
+    expect(readyOnly.lines[2].unavailableReason).toBe(
+      'This choice is out of stock',
+    );
+    expect(readyOnly).toMatchObject({
+      productionDaysMax: 2,
       hasUnavailableItems: true,
     });
   });

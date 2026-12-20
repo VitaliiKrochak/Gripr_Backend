@@ -1,14 +1,32 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import type { User } from '@supabase/supabase-js';
-import { count, desc, eq, getTableColumns, ilike, or, sql } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  getTableColumns,
+  ilike,
+  isNull,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { DATABASE } from '../../integrations/database/database.client';
 import type {
   Database,
   DatabaseExecutor,
 } from '../../integrations/database/database.client';
 import { customers, orders } from '../../integrations/database/database.schema';
-import type { Customer } from '../../integrations/database/database.schema';
 import { qualified } from '../../integrations/database/database.sql';
+import { SupabaseService } from '../../integrations/supabase/supabase.service';
+import type { Contact } from '../../shared/contact/contact';
+import { resolveContact } from '../../shared/contact/contact.request';
 import { toOffset, toPage } from '../../shared/pagination/pagination';
 import { normalizeUkrainianPhone } from '../../shared/phone/ukrainian.phone';
 import type {
@@ -17,55 +35,139 @@ import type {
   CustomerPageDto,
 } from './customer.admin.dto';
 import { orderReference } from '../orders/order.reference';
-import type { UpdateCustomerDto } from './customer.dto';
+import type { CustomerDto, UpdateCustomerDto } from './customer.dto';
+import { lockCustomers, moveGuest } from './customer.merge';
+
+const {
+  mergedIntoId,
+  mergedAt: _mergedAt,
+  claimFailures: _claimFailures,
+  claimFailuresSince: _claimFailuresSince,
+  ...publicColumns
+} = getTableColumns(customers);
 
 @Injectable()
 export class CustomersService {
-  constructor(@Inject(DATABASE) private readonly db: Database) {}
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    private readonly supabase: SupabaseService,
+  ) {}
 
   /**
    * Returns the customer profile for a Supabase user, creating it on first
-   * use. Must be called before writing rows that reference the customer.
+   * use. Must be called before writing rows that reference the customer, in
+   * the same transaction, so that a merge cannot leave them behind.
    */
-  async ensure(user: User, executor: DatabaseExecutor = this.db) {
+  async ensure(
+    user: User,
+    executor: DatabaseExecutor = this.db,
+  ): Promise<CustomerDto> {
     const phone = user.phone ? normalizeUkrainianPhone(user.phone) : null;
-    const [customer] = await executor
+    const [{ mergedInto, ...customer }] = await executor
       .insert(customers)
-      .values({ id: user.id, phone })
+      .values({ id: user.id, phone, isGuest: user.is_anonymous === true })
       .onConflictDoUpdate({
         target: customers.id,
-        set: { phone: sql`coalesce(excluded.phone, ${customers.phone})` },
+        set: {
+          phone: sql`coalesce(excluded.phone, ${customers.phone})`,
+          // A guest who adds a phone becomes a customer, never the other way.
+          isGuest: sql`${customers.isGuest} and excluded.is_guest`,
+        },
       })
-      .returning();
+      .returning({ ...publicColumns, mergedInto: mergedIntoId });
+
+    if (mergedInto) {
+      throw new ConflictException(
+        'This guest session was moved to an account; sign in again',
+      );
+    }
 
     return customer;
   }
 
-  async update(user: User, dto: UpdateCustomerDto): Promise<Customer> {
-    await this.ensure(user);
+  /** Moves everything of a guest session to the signed-in customer. */
+  async mergeGuest(user: User, guestAccessToken: string): Promise<CustomerDto> {
+    const guest = await this.supabase
+      .getUser(guestAccessToken)
+      .catch(() => null);
+
+    if (!guest?.is_anonymous || guest.id === user.id) {
+      throw invalidGuest();
+    }
+
+    await this.db.transaction(async (tx) => {
+      await this.ensure(user, tx);
+      const locked = await lockCustomers(tx, [user.id, guest.id]);
+      const row = locked.get(guest.id);
+
+      // A guest without a row saved nothing.
+      if (!row || row.mergedIntoId === user.id) return;
+
+      if (row.mergedIntoId) {
+        throw new ConflictException(
+          'This guest session was moved to another account',
+        );
+      }
+
+      // An old token of a guest who has become a customer with a phone.
+      if (!row.isGuest) {
+        throw invalidGuest();
+      }
+
+      await moveGuest(tx, row, locked.get(user.id)!);
+    });
+
+    return this.ensure(user);
+  }
+
+  async update(user: User, dto: UpdateCustomerDto): Promise<CustomerDto> {
+    const { contactMethod, contactValue, ...values } = dto;
+    const { phone } = await this.ensure(user);
+    const contact =
+      contactMethod === undefined && contactValue === undefined
+        ? {}
+        : resolveContact({ contactMethod, contactValue }, phone);
     const [customer] = await this.db
       .update(customers)
-      .set(dto)
+      .set({ ...values, ...contact })
       .where(eq(customers.id, user.id))
-      .returning();
+      .returning(publicColumns);
 
     return customer;
+  }
+
+  /** Keeps the contact a customer chose, to fill it in next time. */
+  async rememberContact(
+    executor: DatabaseExecutor,
+    customerId: string,
+    { contactMethod, contactValue }: Contact,
+  ): Promise<void> {
+    if (contactMethod) {
+      await executor
+        .update(customers)
+        .set({ contactMethod, contactValue })
+        .where(eq(customers.id, customerId));
+    }
   }
 
   async list(query: CustomerListQueryDto): Promise<CustomerPageDto> {
     const pattern = query.q ? `%${query.q.trim()}%` : undefined;
-    const where = pattern
-      ? or(
-          ilike(customers.phone, pattern),
-          ilike(customers.firstName, pattern),
-          ilike(customers.lastName, pattern),
-          ilike(customers.email, pattern),
-        )
-      : undefined;
+    // The data of a moved guest is in the account.
+    const where = and(
+      isNull(mergedIntoId),
+      pattern
+        ? or(
+            ilike(customers.phone, pattern),
+            ilike(customers.firstName, pattern),
+            ilike(customers.lastName, pattern),
+            ilike(customers.email, pattern),
+          )
+        : undefined,
+    );
 
     const [items, [{ total }]] = await Promise.all([
       this.db
-        .select({ ...getTableColumns(customers), ...this.statsColumns() })
+        .select({ ...publicColumns, ...this.statsColumns() })
         .from(customers)
         .where(where)
         .orderBy(desc(customers.createdAt))
@@ -79,7 +181,7 @@ export class CustomersService {
 
   async get(id: string): Promise<CustomerDetailsDto> {
     const [customer] = await this.db
-      .select({ ...getTableColumns(customers), ...this.statsColumns() })
+      .select({ ...publicColumns, ...this.statsColumns() })
       .from(customers)
       .where(eq(customers.id, id));
 
@@ -116,4 +218,9 @@ export class CustomersService {
       totalPaid: sql<number>`(select coalesce(sum(${qualified(orders.paidAmount)}), 0)::int from ${orders} where ${qualified(orders.customerId)} = ${qualified(customers.id)})`,
     };
   }
+}
+
+/** One answer for every reason, and never with the token. */
+function invalidGuest(): BadRequestException {
+  return new BadRequestException('The guest session is not valid');
 }

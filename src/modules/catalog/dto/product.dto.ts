@@ -74,6 +74,20 @@ export class CreateProductImageDto {
   @MaxLength(255)
   alt?: string;
 
+  /** Width in pixels from the upload answer; send it together with `height`. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(20_000)
+  width?: number | null;
+
+  /** Height in pixels from the upload answer. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(20_000)
+  height?: number | null;
+
   /** Shows this image only when the option value is selected (e.g. a metal). */
   @IsOptional()
   @IsUUID()
@@ -85,7 +99,12 @@ export class CreateProductImageDto {
 }
 
 export class UpdateProductImageDto extends PartialType(
-  OmitType(CreateProductImageDto, ['publicId', 'url'] as const),
+  OmitType(CreateProductImageDto, [
+    'publicId',
+    'url',
+    'width',
+    'height',
+  ] as const),
 ) {}
 
 export class CreateOptionGroupDto {
@@ -351,6 +370,24 @@ export class ProductStoneInputDto {
   settingCost?: number;
 }
 
+/** Ready pieces of one choice of options. */
+export class ProductStockInputDto {
+  /**
+   * One value of every required option group except engraving; values of
+   * optional groups only when the piece has them. Empty for a product without
+   * options. New values may use the ids sent in `optionGroups`.
+   */
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsUUID('all', { each: true })
+  optionValueIds: string[];
+
+  @IsInt()
+  @Min(0)
+  @Max(10_000)
+  quantity: number;
+}
+
 export class CreateProductDto {
   @Matches(SLUG_PATTERN, { message: `slug ${SLUG_MESSAGE}` })
   @MaxLength(120)
@@ -442,16 +479,25 @@ export class CreateProductDto {
   @Min(0)
   productionDaysMax?: number;
 
+  /**
+   * `in_stock`: sold only while a ready piece exists; `made_to_order`: can
+   * also be made.
+   */
   @ApiProperty({ enum: PRODUCT_AVAILABILITIES, required: false })
   @IsOptional()
   @IsIn(PRODUCT_AVAILABILITIES)
   availability?: ProductAvailability;
 
-  /** Ready pieces available when `availability` is `in_stock`. */
+  /**
+   * Replaces the ready pieces; omit it to leave them unchanged. Quantities are
+   * absolute, so send it only when staff changed the stock.
+   */
   @IsOptional()
-  @IsInt()
-  @Min(0)
-  stockQuantity?: number;
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => ProductStockInputDto)
+  stock?: ProductStockInputDto[];
 
   @IsOptional()
   @IsInt()
@@ -626,8 +672,18 @@ export class ProductImageDto {
   publicId: string;
   url: string;
   alt: string | null;
+  /** Pixels; `null` for photos uploaded before sizes were stored. */
+  width: number | null;
+  height: number | null;
   optionValueId: string | null;
   sortOrder: number;
+}
+
+export class ProductStockDto {
+  id: string;
+  /** Sorted value ids of the choice, without engraving. */
+  optionValueIds: string[];
+  quantity: number;
 }
 
 export class ProductCollectionSummaryDto {
@@ -651,6 +707,7 @@ export class AdminProductListItemDto {
   priceFrom: number;
   @ApiProperty({ enum: PRODUCT_AVAILABILITIES })
   availability: ProductAvailability;
+  /** Ready pieces over all choices. */
   stockQuantity: number;
   isHot: boolean;
   isNew: boolean;
@@ -697,6 +754,9 @@ export class AdminProductDto {
   productionDaysMax: number;
   @ApiProperty({ enum: PRODUCT_AVAILABILITIES })
   availability: ProductAvailability;
+  /** Ready pieces by choice. */
+  stock: ProductStockDto[];
+  /** Ready pieces over all choices. */
   stockQuantity: number;
   sortOrder: number;
   seoTitle: string | null;

@@ -6,6 +6,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
@@ -55,6 +56,11 @@ const toArray = ({ value }: { value: unknown }) =>
         .filter(Boolean)
     : value;
 
+const toNumbers = (params: { value: unknown }) => {
+  const items = toArray(params);
+  return Array.isArray(items) ? items.map(Number) : items;
+};
+
 const toBoolean = ({ value }: { value: unknown }) =>
   value === undefined ? undefined : value === true || value === 'true';
 
@@ -94,6 +100,17 @@ export class StorefrontProductQueryDto extends StorePageQueryDto {
   @IsString({ each: true })
   gemstones?: string[];
 
+  /**
+   * Ring sizes; comma-separated or repeated. Finds only rings that offer any
+   * of them.
+   */
+  @IsOptional()
+  @Transform(toNumbers)
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsNumber({}, { each: true })
+  ringSizes?: number[];
+
   /** Minimum "price from", in kopiykas. */
   @IsOptional()
   @Type(() => Number)
@@ -108,7 +125,10 @@ export class StorefrontProductQueryDto extends StorePageQueryDto {
   @Min(0)
   priceMax?: number;
 
-  /** `true` returns only ready pieces that ship without production. */
+  /**
+   * `true` returns only products with a ready piece. Combined with
+   * `ringSizes`, `metals`, or `gemstones`, one ready piece must match all.
+   */
   @IsOptional()
   @Transform(toBoolean)
   @IsBoolean()
@@ -183,6 +203,10 @@ export class QuoteDto {
   optionValueIds: string[];
   selectedOptions: SelectedOptionDto[];
   engravingText: string | null;
+  /** A ready piece of this choice exists; it ships without production. */
+  fromStock: boolean;
+  /** `false` when the product is sold only ready and this choice is not. */
+  canOrder: boolean;
 }
 
 export class StorefrontOptionValueDto {
@@ -246,6 +270,9 @@ export class StorefrontImageDto {
   id: string;
   url: string;
   alt: string | null;
+  /** Pixels of the original; `null` when unknown, then assume 4:5. */
+  width: number | null;
+  height: number | null;
   /** When set, show the image only for this selected option value. */
   optionValueId: string | null;
 }
@@ -272,7 +299,17 @@ export class StorefrontProductDto {
   characteristics: ProductCharacteristicsDto;
   @ApiProperty({ enum: PRODUCT_AVAILABILITIES })
   availability: ProductAvailability;
+  /** At least one choice is ready, see `readySelections`. */
   inStock: boolean;
+  /**
+   * Value ids of every ready choice, engraving left out; `[[]]` for a ready
+   * product without options.
+   */
+  @ApiProperty({
+    type: 'array',
+    items: { type: 'array', items: { type: 'string', format: 'uuid' } },
+  })
+  readySelections: string[][];
   isHot: boolean;
   isNew: boolean;
   isFeatured: boolean;
@@ -347,6 +384,8 @@ export class StorefrontFiltersDto {
   gemstones: GemstoneDto[];
   collections: StorefrontCollectionSummaryDto[];
   priceRange: PriceRangeDto;
+  /** Sizes that published rings offer, ascending; empty for Gripr Lab. */
+  ringSizes: number[];
 }
 
 /** Active reference data for the custom request form. */
