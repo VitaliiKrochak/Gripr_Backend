@@ -45,6 +45,7 @@ import { OrdersService } from '../orders/orders.service';
 import { modelingPrice, revisionTerms } from '../prints/modeling.pricing';
 import { loadPrintContext } from '../prints/print.context';
 import { requestCover, withTopics } from './custom.request.images';
+import { loadModelFiles, resolveModelFiles } from './custom.request.files';
 import { labPrintOptions, resolveLabSpecification } from './custom.request.lab';
 import { resolveSpecification } from './custom.request.specification';
 import { canTransitionCustomRequest } from './custom.request.status';
@@ -53,6 +54,7 @@ import type {
   AdminCustomRequestDto,
   AdminCustomRequestListQueryDto,
   AdminCustomRequestPageDto,
+  AdminRequestModelFileDto,
   CreateCustomRequestDto,
   CreateProposalDto,
   CustomProposalDto,
@@ -123,6 +125,8 @@ export class CustomRequestsService {
       productId,
       optionValueIds,
       referenceImages,
+      modelFileIds = [],
+      metalOffer,
       contactMethod,
       contactValue,
       contactPhone,
@@ -142,6 +146,12 @@ export class CustomRequestsService {
       if (specification || productId || optionValueIds?.length) {
         throw new BadRequestException(
           'Gripr Lab requests take labSpecification instead of a jewelry specification or product',
+        );
+      }
+
+      if (modelFileIds.length || metalOffer) {
+        throw new BadRequestException(
+          'modelFileIds and metalOffer are only for Gripr requests; use labSpecification.sourceFileId',
         );
       }
     } else if (labSpecification) {
@@ -176,6 +186,8 @@ export class CustomRequestsService {
         })
       : null;
 
+    const modelFiles = await resolveModelFiles(this.db, modelFileIds, user.id);
+
     const request = await this.db.transaction(async (tx) => {
       await this.customers.ensure(user, tx);
       const [created] = await tx
@@ -189,6 +201,16 @@ export class CustomRequestsService {
           productType,
           specification: resolved,
           labSpecification: resolvedLab,
+          modelFiles,
+          metalOffer: metalOffer && {
+            use: metalOffer.use,
+            items: metalOffer.items.map((item) => ({
+              family: item.family,
+              fineness: item.fineness,
+              weightGrams: item.weightGrams,
+              description: item.description?.trim() || null,
+            })),
+          },
           ...(customization
             ? {
                 source: 'customization' as const,
@@ -395,9 +417,13 @@ export class CustomRequestsService {
         .offset(toOffset(query)),
       this.db.select({ total: count() }).from(customRequests).where(where),
     ]);
-    const proposals = await this.proposalsFor(
-      rows.map((row) => row.request.id),
-    );
+    const [proposals, files] = await Promise.all([
+      this.proposalsFor(rows.map((row) => row.request.id)),
+      loadModelFiles(
+        this.db,
+        rows.map((row) => row.request),
+      ),
+    ]);
 
     return toPage(
       rows.map((row) =>
@@ -405,6 +431,7 @@ export class CustomRequestsService {
           row.request,
           row.customer,
           proposals.get(row.request.id) ?? [],
+          files,
         ),
       ),
       total,
@@ -423,8 +450,16 @@ export class CustomRequestsService {
       throw new NotFoundException('Custom request not found');
     }
 
-    const proposals = await this.proposalsFor([id]);
-    return this.toAdminDto(row.request, row.customer, proposals.get(id) ?? []);
+    const [proposals, files] = await Promise.all([
+      this.proposalsFor([id]),
+      loadModelFiles(this.db, [row.request]),
+    ]);
+    return this.toAdminDto(
+      row.request,
+      row.customer,
+      proposals.get(id) ?? [],
+      files,
+    );
   }
 
   async update(
@@ -820,6 +855,8 @@ export class CustomRequestsService {
       description: request.description,
       referenceImages: withTopics(request.referenceImages),
       coverImage: cover && { url: cover.url, alt: cover.alt ?? null },
+      modelFiles: request.modelFiles,
+      metalOffer: request.metalOffer,
       contactMethod: request.contactMethod,
       contactValue: request.contactValue,
       contactPhone: request.contactPhone,
@@ -852,9 +889,23 @@ export class CustomRequestsService {
     request: CustomRequest,
     customer: AdminCustomRequestDto['customer'],
     proposals: CustomProposal[],
+    files: Map<string, AdminRequestModelFileDto>,
   ): AdminCustomRequestDto {
     return {
       ...this.toDto(request, proposals),
+      modelFiles: request.modelFiles.map(
+        (file) =>
+          files.get(file.id) ?? {
+            ...file,
+            status: null,
+            error: null,
+            sizeBytes: null,
+            volumeMl: null,
+            sizeMm: null,
+            isWatertight: null,
+            warnings: [],
+          },
+      ),
       adminNote: request.adminNote,
       customer,
     };

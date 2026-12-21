@@ -10,6 +10,8 @@ interface PricingMetal {
   id: string;
   code: string;
   pricePerGram: number | null;
+  marginPerGram: number;
+  densityGPerCm3: number | null;
   profile: Record<string, unknown>;
   profileIsDefault: boolean;
   suggestedPricePerGram: number;
@@ -25,7 +27,8 @@ const productPricing = {
   extraProfit: 0,
   services: [],
   fittings: [],
-  overrides: {},
+  // The fixed metal margin of the pricing sheet.
+  overrides: { marginPerGram: 150_000 },
 };
 
 describe('Pricing calculator (e2e)', () => {
@@ -89,12 +92,39 @@ describe('Pricing calculator (e2e)', () => {
       .set('Cookie', admin)
       .send({ ...current.body, taxRate: 2 })
       .expect(400);
+
+    for (const stoneTiers of [
+      [],
+      [{ upTo: 5_000, multiplier: 2 }],
+      [
+        { upTo: 5_000, multiplier: 5 },
+        { upTo: 4_000, multiplier: 3 },
+        { upTo: null, multiplier: 2 },
+      ],
+      [{ upTo: null, multiplier: 0.5 }],
+    ]) {
+      await request(server())
+        .put('/api/pricing/settings')
+        .set('Cookie', admin)
+        .send({ ...current.body, stoneTiers })
+        .expect(400);
+    }
+
     const saved = await request(server())
       .put('/api/pricing/settings')
       .set('Cookie', admin)
-      .send({ ...current.body, minProfit: 120_000 })
+      .send({
+        ...current.body,
+        minProfit: 120_000,
+        stoneMinMultiplier: 2.5,
+        metalTiers: [{ upTo: null, multiplier: 1.4 }],
+      })
       .expect(200);
-    expect(saved.body.minProfit).toBe(120_000);
+    expect(saved.body).toMatchObject({
+      minProfit: 120_000,
+      stoneMinMultiplier: 2.5,
+      metalTiers: [{ upTo: null, multiplier: 1.4 }],
+    });
 
     await request(server())
       .put('/api/pricing/settings')
@@ -156,7 +186,7 @@ describe('Pricing calculator (e2e)', () => {
         services: [],
         stones: [],
         fittings: [],
-        overrides: {},
+        overrides: { marginPerGram: 150_000 },
         model: {
           hours: 12,
           designer: 'owner',
@@ -169,10 +199,132 @@ describe('Pricing calculator (e2e)', () => {
 
     expect(result.body.item.finalPrice).toBe(3_840_000);
     expect(result.body.model.finalPrice).toBe(1_130_000);
+    expect(result.body.item.parts[0]).toMatchObject({
+      key: 'metal',
+      profit: 750_000,
+    });
+    expect(result.body.item.steps[0]).toMatchObject({ key: 'purePrice' });
+    expect(result.body.model.steps[0]).toMatchObject({ key: 'modelPay' });
     expect(result.body.project.totalPrice).toBe(4_970_000);
     expect(
       result.body.project.payments.map((p: { amount: number }) => p.amount),
     ).toEqual([565_000, 565_000, 1_920_000, 1_920_000]);
+  });
+
+  describe('model volume and payment with metal', () => {
+    const calculation = {
+      laborType: 'basic',
+      laborHours: 4,
+      jeweler: 'owner',
+      setter: 'owner',
+      urgency: 0,
+      discount: 0,
+      extraProfit: 0,
+      services: [],
+      stones: [],
+      fittings: [],
+      overrides: {},
+    };
+    const calculate = (body: object) =>
+      request(server())
+        .post('/api/pricing/calculate')
+        .set('Cookie', admin)
+        .send({ ...calculation, ...body });
+
+    it('calculates the metal a model needs', async () => {
+      const gold = (await metals()).find((m) => m.code === 'gold-585-yellow')!;
+      expect(gold.densityGPerCm3).toBeCloseTo(13.51, 2);
+
+      const fromModel = await calculate({
+        metalId: gold.id,
+        modelVolumeCm3: 0.3,
+      }).expect(200);
+      expect(fromModel.body.volumeWeight).toMatchObject({
+        volumeCm3: 0.3,
+        densityIsDefault: true,
+      });
+      expect(fromModel.body.volumeWeight.weightGrams).toBeCloseTo(4.054, 3);
+      expect(fromModel.body.item.purchaseWeightGrams).toBeCloseTo(4.505, 3);
+      expect(
+        fromModel.body.item.steps.map((step: { key: string }) => step.key),
+      ).toContain('volumeWeight');
+
+      // An entered weight wins, and the model stays for comparison.
+      const entered = await calculate({
+        metalId: gold.id,
+        modelVolumeCm3: 0.3,
+        weightGrams: 9,
+      }).expect(200);
+      expect(entered.body.item.purchaseWeightGrams).toBeCloseTo(10, 6);
+      expect(entered.body.volumeWeight.weightGrams).toBeCloseTo(4.054, 3);
+
+      await calculate({ metalId: gold.id }).expect(400);
+      await calculate({ modelVolumeCm3: 0.3 }).expect(400);
+      await calculate({ metalId: gold.id, modelVolumeCm3: 0 }).expect(400);
+    });
+
+    it('uses the density saved for the metal', async () => {
+      const gold = (await metals()).find((m) => m.code === 'gold-585-yellow')!;
+      const saved = await request(server())
+        .put(`/api/pricing/metals/${gold.id}/profile`)
+        .set('Cookie', admin)
+        .send({ ...gold.profile, densityGPerCm3: 13 })
+        .expect(200);
+      expect(saved.body.densityGPerCm3).toBe(13);
+
+      const result = await calculate({
+        metalId: gold.id,
+        modelVolumeCm3: 1,
+      }).expect(200);
+      expect(result.body.volumeWeight).toMatchObject({
+        densityIsDefault: false,
+        weightGrams: 13,
+      });
+      await request(server())
+        .delete(`/api/pricing/metals/${gold.id}/profile`)
+        .set('Cookie', admin)
+        .expect(200);
+    });
+
+    it('takes the metal off what is left to pay, not off the price', async () => {
+      const gold = (await metals()).find((m) => m.code === 'gold-585-yellow')!;
+      const body = { metalId: gold.id, weightGrams: 5 };
+      const plain = (await calculate(body).expect(200)).body;
+      expect(plain).toMatchObject({ metalPayment: null, volumeWeight: null });
+
+      const rows = [{ family: 'gold', fineness: 583, weightGrams: 2 }];
+      const paid = (
+        await calculate({ ...body, metalPayments: rows }).expect(200)
+      ).body;
+      // 2 g × 0.583 × 5,789.07 UAH × 0.9
+      const value = 607_505;
+      expect(paid.item).toEqual(plain.item);
+      expect(paid.project).toEqual(plain.project);
+      expect(paid.metalPayment).toMatchObject({
+        total: value,
+        applied: value,
+        remaining: plain.project.totalPrice - value,
+        excess: 0,
+        deduction: 0.1,
+      });
+
+      const valued = await request(server())
+        .post('/api/pricing/metal-value')
+        .set('Cookie', admin)
+        .send({ rows })
+        .expect(200);
+      expect(valued.body.total).toBe(value);
+      await request(server())
+        .post('/api/pricing/metal-value')
+        .set('Cookie', customer)
+        .send({ rows })
+        .expect(403);
+      await request(server())
+        .post('/api/pricing/metal-value')
+        .set('Cookie', admin)
+        .send({ rows: [{ ...rows[0], fineness: 1001 }] })
+        .expect(400);
+    });
   });
 
   it('syncs the metal price per gram when enabled', async () => {
@@ -195,6 +347,29 @@ describe('Pricing calculator (e2e)', () => {
       .set('Cookie', admin)
       .expect(200);
     expect(reset.body.profileIsDefault).toBe(true);
+  });
+
+  it('keeps a fixed margin per gram of a metal and returns to sliding', async () => {
+    const gold = (await metals()).find((m) => m.code === 'gold-585-yellow')!;
+    expect(gold.profile.marginPerGram).toBeNull();
+    expect(gold.marginPerGram).toBeGreaterThan(0);
+
+    const save = (marginPerGram: number | null) =>
+      request(server())
+        .put(`/api/pricing/metals/${gold.id}/profile`)
+        .set('Cookie', admin)
+        .send({ ...gold.profile, marginPerGram })
+        .expect(200);
+
+    expect((await save(90_000)).body.marginPerGram).toBe(90_000);
+    expect((await save(null)).body).toMatchObject({
+      profileIsDefault: false,
+      marginPerGram: gold.marginPerGram,
+    });
+    await request(server())
+      .delete(`/api/pricing/metals/${gold.id}/profile`)
+      .set('Cookie', admin)
+      .expect(200);
   });
 
   it('applies automatic prices to products on save', async () => {
@@ -221,6 +396,7 @@ describe('Pricing calculator (e2e)', () => {
             stoneSizeMm: 3,
             stoneQuantity: 2,
             purchasePrice: 400_000,
+            stoneMultiplier: 2.5,
             settingType: 'prong',
           },
           { gemstoneId: zirconia.id, priceDelta: 5_000 },
@@ -244,7 +420,17 @@ describe('Pricing calculator (e2e)', () => {
     });
     expect(preview.body.warnings).toEqual([]);
     expect(preview.body.optionPrices).toEqual([
-      { groupIndex: 1, valueIndex: 0, priceDelta: expect.any(Number) },
+      {
+        groupIndex: 1,
+        valueIndex: 0,
+        priceDelta: expect.any(Number),
+        stone: expect.objectContaining({
+          cost: 800_000,
+          price: 2_000_000,
+          manual: true,
+          belowMinimum: false,
+        }),
+      },
     ]);
     expect(preview.body.optionPrices[0].priceDelta).toBeGreaterThan(800_000);
 
@@ -259,9 +445,19 @@ describe('Pricing calculator (e2e)', () => {
         basePrice: 0,
         weightGrams: 5,
         pricing: productPricing,
+        stones: [
+          {
+            gemstoneId: diamond.id,
+            quantity: 1,
+            unitPrice: 0,
+            purchasePrice: 0,
+            stoneMultiplier: 1.5,
+          },
+        ],
         optionGroups,
       })
       .expect(201);
+    expect(created.body.stones[0].stoneMultiplier).toBe(1.5);
     expect(created.body).toMatchObject({
       basePrice: preview.body.basePrice,
       priceFrom: 3_840_000,
@@ -269,6 +465,7 @@ describe('Pricing calculator (e2e)', () => {
     });
 
     const stoneValues = created.body.optionGroups[1].values;
+    expect(stoneValues[0].stoneMultiplier).toBe(2.5);
     expect(stoneValues[0].priceDelta).toBe(
       preview.body.optionPrices[0].priceDelta,
     );
@@ -306,6 +503,9 @@ describe('Pricing calculator (e2e)', () => {
       expect(body).not.toContain('pricingProfile');
       expect(body).not.toContain('purchasePrice');
       expect(body).not.toContain('laborHours');
+      expect(body).not.toContain('stoneMultiplier');
+      expect(body).not.toContain('Tiers');
+      expect(body).not.toContain('steps');
     }
   });
 });

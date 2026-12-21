@@ -7,6 +7,10 @@ export class RevenueDto {
   total: number;
   /** Same, for payments received in the last 30 days. */
   last30Days: number;
+  /** Part of `total` received as the customers' metal, not money. */
+  metal: number;
+  /** Part of `last30Days` received as metal. */
+  metalLast30Days: number;
 }
 
 export class LowStockDto {

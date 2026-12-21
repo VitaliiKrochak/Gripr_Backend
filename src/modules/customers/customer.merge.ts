@@ -76,6 +76,7 @@ export async function moveOrder(
     .returning({
       id: customRequests.id,
       labSpecification: customRequests.labSpecification,
+      modelFiles: customRequests.modelFiles,
     });
   const prints = await tx
     .update(printRequests)
@@ -97,6 +98,7 @@ export async function moveOrder(
     ...[...custom, ...proposals].flatMap(
       (row) => row.labSpecification?.sourceFile?.id ?? [],
     ),
+    ...custom.flatMap((row) => row.modelFiles.map((file) => file.id)),
     ...items.flatMap((item) => item.fileId ?? []),
   ];
   await tx

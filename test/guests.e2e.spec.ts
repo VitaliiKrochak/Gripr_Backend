@@ -415,7 +415,8 @@ describe('Guests (e2e)', () => {
       const guest = newGuest();
       const account = newCustomer();
       const order = await newOrder(guest, account.phone);
-      const [customFile, proposalFile, printFile, otherFile] = [
+      const [customFile, jewelryFile, proposalFile, printFile, otherFile] = [
+        await guest.file(),
         await guest.file(),
         await guest.file(),
         await guest.file(),
@@ -433,7 +434,11 @@ describe('Guests (e2e)', () => {
         ({ sourceFile: { id, name: 'a' } }) as LabSpecification;
       await context.db
         .update(customRequests)
-        .set({ orderId: order.id, labSpecification: lab(customFile) })
+        .set({
+          orderId: order.id,
+          labSpecification: lab(customFile),
+          modelFiles: [{ id: jewelryFile, name: 'a' }],
+        })
         .where(eq(customRequests.id, customId));
       await context.db.insert(customProposals).values({
         requestId: customId,
@@ -471,7 +476,7 @@ describe('Guests (e2e)', () => {
 
       await account.get(`${ME}/custom-requests/${customId}`).expect(200);
       await account.get(`${ME}/print-requests/${printId}`).expect(200);
-      for (const id of [customFile, proposalFile, printFile]) {
+      for (const id of [customFile, jewelryFile, proposalFile, printFile]) {
         await account.get(`${ME}/print-files/${id}`).expect(200);
       }
       await account.get(`${ME}/print-files/${otherFile}`).expect(404);

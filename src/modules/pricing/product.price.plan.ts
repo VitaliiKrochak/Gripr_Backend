@@ -5,6 +5,7 @@ import type {
 } from '../../integrations/database/database.schema';
 import {
   calculateItem,
+  partMargin,
   roundUp,
   settingPrice,
   waxPrintCost,
@@ -15,8 +16,10 @@ import type {
   ItemServiceInput,
   ItemStoneInput,
   MetalQuote,
+  StoneMargin,
 } from './pricing.engine';
 import type { PricingSettings } from './pricing.settings';
+import { stoneRowPrice } from './pricing.sliding';
 
 /**
  * Splits the calculated price of an auto-priced product into the parts the
@@ -31,6 +34,8 @@ export interface PlanStone {
   unitPrice: number;
   /** `null` with no setting type keeps the hand-entered unit price. */
   purchasePrice: number | null;
+  /** Hand-entered multiplier of the purchase price; `null` is automatic. */
+  stoneMultiplier: number | null;
   settingType: ItemStoneInput['settingType'];
   cut: ItemStoneInput['cut'];
   sizeMm: number | null;
@@ -47,6 +52,7 @@ export interface PlanValue {
   stoneSizeMm?: number | null;
   stoneQuantity?: number;
   purchasePrice?: number | null;
+  stoneMultiplier?: number | null;
   settingType?: ItemStoneInput['settingType'];
   cut?: ItemStoneInput['cut'];
   settingCost?: number;
@@ -103,6 +109,8 @@ export interface PlanOptionPrice {
   groupIndex: number;
   valueIndex: number;
   priceDelta: number;
+  /** Sale of the stones without setting, before tax and the payment fee. */
+  stone: StoneMargin;
 }
 
 export interface ProductPricePlan {
@@ -178,6 +186,7 @@ export function productItemInput(
     stones: stones.filter(isAutoStone).map((stone) => ({
       quantity: stone.quantity,
       purchasePrice: stone.purchasePrice ?? 0,
+      stoneMultiplier: stone.stoneMultiplier,
       settingType: stone.settingType,
       cut: stone.cut,
       sizeMm: stone.sizeMm,
@@ -194,6 +203,16 @@ export function productItemInput(
   };
 }
 
+const planStoneRow = (stone: PlanStone, settings: PricingSettings) =>
+  stoneRowPrice(
+    {
+      quantity: stone.quantity,
+      purchasePrice: positive(stone.purchasePrice),
+      stoneMultiplier: stone.stoneMultiplier,
+    },
+    settings,
+  );
+
 /**
  * Customer price of one stone: the stone and its setting with their share of
  * overhead and risk, the rush surcharge, tax, and the payment fee.
@@ -209,15 +228,18 @@ export function stoneUnitPrice(
   const overhead = pricing.overrides.overhead ?? scenario.overhead;
   const risk = pricing.overrides.risk ?? scenario.risk;
   const purchase = positive(stone.purchasePrice);
+  // The margin depends on the cost of the whole row of stones.
+  const salePrice =
+    stone.quantity > 0
+      ? planStoneRow(stone, settings).price / stone.quantity
+      : 0;
   const settingCost = positive(stone.settingCost);
   const setting = Math.max(
     settingPrice({ ...stone, clientOwned: false }, family, settings),
     settingCost,
   );
   const net =
-    purchase * (1 + settings.stoneMarkup) +
-    setting +
-    (overhead + risk) * (purchase + settingCost);
+    salePrice + setting + (overhead + risk) * (purchase + settingCost);
   const share = 1 - settings.taxRate - settings.paymentFeeRate;
 
   return share <= 0
@@ -364,23 +386,33 @@ export function planProductPrices(
             quantity: Math.max(1, value.stoneQuantity ?? 1),
             unitPrice: 0,
             purchasePrice: value.purchasePrice ?? null,
+            stoneMultiplier: value.stoneMultiplier ?? null,
             settingType: value.settingType ?? null,
             cut: value.cut ?? null,
             sizeMm: value.stoneSizeMm ?? null,
             settingCost: value.settingCost ?? 0,
           };
 
-          return isAutoStone(stone)
-            ? [
-                {
-                  groupIndex,
-                  valueIndex,
-                  priceDelta:
-                    stone.quantity *
-                    stoneUnitPrice(stone, input.pricing, family, settings),
-                },
-              ]
-            : [];
+          if (!isAutoStone(stone)) {
+            return [];
+          }
+
+          const row = planStoneRow(stone, settings);
+          return [
+            {
+              groupIndex,
+              valueIndex,
+              priceDelta:
+                stone.quantity *
+                stoneUnitPrice(stone, input.pricing, family, settings),
+              stone: {
+                ...partMargin(row.cost, row.price),
+                automaticPrice: row.automaticPrice,
+                manual: row.reason === 'override',
+                belowMinimum: row.belowMinimum,
+              },
+            },
+          ];
         })
       : [],
   );

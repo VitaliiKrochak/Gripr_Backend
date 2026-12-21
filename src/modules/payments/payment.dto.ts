@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { PAYMENT_TYPES } from '../../integrations/database/database.schema';
 import type { PaymentType } from '../../integrations/database/database.schema';
+import { ValueMetalDto } from '../pricing/dto/pricing.metal.payment.dto';
 
 /**
  * Render a form that POSTs `data` and `signature` to `checkoutUrl`
@@ -24,6 +25,23 @@ export class LiqPayCallbackDto {
 
   @IsString()
   signature: string;
+}
+
+export class MetalPaymentDto extends ValueMetalDto {
+  /**
+   * Part of the value to use, in kopiykas; by default as much as the order
+   * still needs.
+   */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  amount?: number;
+
+  /** Internal note, e.g. what the pieces were. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
 }
 
 export class ManualPaymentDto {

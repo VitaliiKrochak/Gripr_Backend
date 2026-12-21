@@ -106,6 +106,52 @@ their `reference` (`GR-1042`, `LAB-1043`). Lab orders are paid the same way
 as Gripr orders (into the Lab LiqPay shop); `409` means the Lab shop is not
 configured on this server.
 
+Jewelry price calculator ([pricing](modules/pricing.md#margins-and-steps)):
+
+- `POST /pricing/calculate` and every variant of
+  `POST /pricing/product-preview` return `parts`, `stoneRows`, and `steps`.
+  Show the margin and multiplier of every part next to its cost and price, and
+  the steps with their formulas. Do not repeat a formula in the frontend; it
+  holds only the texts of the keys.
+- `parts` are before tax and the payment fee. Show `marginBeforeTax` as their
+  total, and `margin` as the share of the final price.
+- A stone row and a stone choice take `stoneMultiplier` (`null` is automatic).
+  A field for a price converts it: price / (quantity × purchase price). Warn
+  when `belowMinimum` is true.
+- Pricing settings: `stoneMarkup` is replaced by `stoneTiers`,
+  `stoneMinMultiplier`, and `metalTiers`. `PUT /pricing/settings` answers
+  `400` without them.
+- A metal profile takes `marginPerGram: null` for the sliding margin; the
+  metal's own `marginPerGram` is the value in use.
+
+Model volume and the customer's metal
+([pricing](modules/pricing.md#metal-weight-from-a-model)):
+
+- Calculator, model: upload with `POST /print-files` without `productId`, or
+  take a file of a request with `GET /print-files/:id`, and send its `volumeMl`
+  as `modelVolumeCm3` (or a typed volume). Send `weightGrams: null` to use the
+  weight of the model. Show `volumeWeight` (weight and metal to buy), and with
+  `densityIsDefault` that the density is an estimate. Next to it show `sizeMm`,
+  `not_watertight` (the volume is rough), `small_model` (maybe centimetres or
+  inches), and a hint that stones and supports in the model add weight.
+  The same volume is the quantity of the wax print service.
+- Calculator, metal: `metalPayments` rows (family, fineness, weight, optional
+  `manualValue`). Show `metalPayment`: value of each row, `remaining`,
+  `excess`, and `stages`. A row with `value: null` needs a hand-entered value.
+  With `clientMetal` on, explain that only metal the piece does not need is a
+  payment.
+- Steps have new keys (`volumeWeight`, `metalPaymentValue`,
+  `metalPaymentRemaining`), inputs (`volume`, `density`, `deduction`,
+  `metalValue`), and units (`cm3`, `gramsPerCm3`).
+- Settings have `metalPaymentDeduction`; send it back on save, else it returns to
+  0.1. A metal profile has `densityGPerCm3` (`null` is the estimate); send it
+  back too.
+- Order page: record metal with `POST /orders/:id/payments/metal`; preview the
+  value with `POST /pricing/metal-value`. The payment type `metal` needs a label
+  for staff and customers.
+- Dashboard: `revenue.metal` and `revenue.metalLast30Days` are parts of the
+  totals received as metal.
+
 Lab-only screens ([prints](modules/prints.md)):
 
 - Admin "Resins" and "Printers" tables with create, edit, and delete, at
@@ -392,6 +438,9 @@ Show:
    takes a `cut`, with the same codes as product stones. For
    "Request customization" also send `productId` and `optionValueIds`.
    In lists show `coverImage` (`null` without images).
+   Customers can add up to 5 model files (`modelFileIds`; see
+   [Model uploads](#model-uploads)) and say that they have metal
+   (`metalOffer`). Send only files that finished uploading.
 3. The request page shows the original request separately from the latest
    `proposal` (its `images`, specification, 3D model price, product price, production
    prepayment, production days, note) with "accept", "request changes", and
@@ -424,7 +473,7 @@ Show:
 
 ## Model uploads
 
-Gripr Lab models (STL, OBJ, 3MF, ZIP, STEP) go to Supabase Storage, not
+Models of Gripr Lab and jewelry requests (STL, OBJ, 3MF, ZIP, STEP) go to Supabase Storage, not
 Cloudinary ([model files](modules/prints.md#model-files)):
 
 1. Check the extension and that the file is at most 50 MB in the browser
@@ -464,7 +513,7 @@ All admin routes require `app_metadata.role = "admin"`.
 | Product images | `POST /products/:id/images`, `PATCH` or `DELETE /products/:id/images/:imageId`, `PUT /products/:id/images/order`; upload with `folder: "products"` |
 | Product options | `POST /products/:id/option-groups`, `PATCH` or `DELETE .../option-groups/:groupId`, `POST .../option-groups/:groupId/values`, `PATCH` or `DELETE .../values/:valueId` |
 | Orders | `GET /orders?status=&kind=&createdFrom=&createdTo=&holdsStock=&q=`, `GET /orders/:id` |
-| Order actions | `PATCH /orders/:id/status`, `PATCH /orders/:id/delivery` (TTN), `PATCH /orders/:id` (internal note), `POST /orders/:id/payments` (manual payment), `POST /orders/:id/model/revisions` and `POST` or `GET /orders/:id/files` (Lab modeling) |
+| Order actions | `PATCH /orders/:id/status`, `PATCH /orders/:id/delivery` (TTN), `PATCH /orders/:id` (internal note), `POST /orders/:id/payments` (manual payment), `POST /orders/:id/payments/metal` (the customer's metal), `POST /orders/:id/model/revisions` and `POST` or `GET /orders/:id/files` (Lab modeling) |
 | Production | `GET`, `POST`, `PATCH`, `DELETE /production-stages[/:id]`; `POST /orders/:orderId/items/:itemId/production-steps`, `PUT .../production-steps/order`, `PATCH` or `DELETE /production-steps/:id`; photos with `folder: "production"` |
 | Custom requests | `GET /custom-requests?store=&status=&source=`, `GET /custom-requests/:id`, `PATCH /custom-requests/:id`, `POST /custom-requests/:id/proposals`; proposal images with `folder: "proposals"` |
 | Messages | `GET` and `POST /orders/:id/messages`, `GET` and `POST /custom-requests/:id/messages`; attachments with `folder: "messages"` |

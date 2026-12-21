@@ -25,6 +25,11 @@ export class PricingMetalDto {
   purePricePerGram: number;
   /** Alloy purchase price, kopiykas per gram. */
   alloyPricePerGram: number;
+  /** Margin per finished gram in use: fixed in the profile or sliding. */
+  marginPerGram: number;
+  /** Density used for models, grams per cm³; `null` when it is unknown. */
+  @ApiProperty({ type: Number, nullable: true })
+  densityGPerCm3: number | null;
   castingCostPerGram: number;
   castingPricePerGram: number;
   /**

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -298,6 +299,8 @@ export const optionValues = appSchema.table(
     stoneQuantity: integer('stone_quantity').notNull().default(1),
     /** Purchase price per stone for the calculator, kopiykas. */
     purchasePrice: integer('purchase_price'),
+    /** Hand-entered multiplier of the purchase price; `null` is automatic. */
+    stoneMultiplier: doublePrecision('stone_multiplier'),
     settingType: text('setting_type').$type<SettingType>(),
     cut: text('cut').$type<StoneCut>(),
     /** Paid per stone to a hired or outside setter, kopiykas. */
@@ -347,6 +350,8 @@ export const productStones = appSchema.table(
     unitPrice: integer('unit_price').notNull().default(0),
     /** Purchase price per stone for the calculator, kopiykas. */
     purchasePrice: integer('purchase_price'),
+    /** Hand-entered multiplier of the purchase price; `null` is automatic. */
+    stoneMultiplier: doublePrecision('stone_multiplier'),
     settingType: text('setting_type').$type<SettingType>(),
     cut: text('cut').$type<StoneCut>(),
     /** Paid per stone to a hired or outside setter, kopiykas. */

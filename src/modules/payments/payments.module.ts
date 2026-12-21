@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { OrdersModule } from '../orders/orders.module';
+import { PricingModule } from '../pricing/pricing.module';
 import { AdminPaymentsController } from './admin/payments.controller';
 import { LiqPayPaymentProvider } from './liqpay.payment.provider';
 import { PAYMENT_PROVIDER } from './payment.provider';
@@ -8,7 +9,7 @@ import { PrivatePaymentsController } from './private/payments.controller';
 import { PublicLiqPayCallbackController } from './public/liqpay.callback.controller';
 
 @Module({
-  imports: [OrdersModule],
+  imports: [OrdersModule, PricingModule],
   controllers: [
     PrivatePaymentsController,
     PublicLiqPayCallbackController,

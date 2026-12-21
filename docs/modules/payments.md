@@ -18,10 +18,31 @@ Online payments (LiqPay) and manually recorded payments, for both stores.
 - `POST /api/orders/:orderId/payments` (admin, `201`) with
   `{ "amount", "note"? }`: records money received outside online payments
   (type `manual`) and returns the admin order.
+- `POST /api/orders/:orderId/payments/metal` (admin, `201`): records the
+  customer's metal (see [payment with metal](#payment-with-metal)).
 
 Admin order details list payments with `merchant` (`gripr` or `lab`, the store
 account that receives the money) and `provider` (`liqpay`, or `null` for
-manual payments).
+manual and metal payments).
+
+## Payment with metal
+
+Staff weigh and test the metal first, because a recorded payment cannot be
+undone. The body is `rows` (1 to 10 of `family`, `fineness`, `weightGrams`, and
+an optional `manualValue`), `amount` (the part to use, by default as much as the
+order still needs), and an internal `note`. The server values the rows (see
+[pricing](pricing.md#payment-with-the-customers-metal)) and stores a successful
+`metal` payment with the rows, rates, and deduction, so later rates do not
+change it. It counts like any other payment: it covers the current stage,
+moves the order, and lowers `nextPayment`.
+
+- `400`: a Gripr Lab order, a row without a value, or `amount` above the value.
+- `409`: a cancelled, refunded, or fully paid order, or `amount` above what is
+  left to pay.
+- Customers see the metal, fineness, and weight; the rates, the deduction, and
+  the note are only in the admin response.
+- An online payment page opened before a manual or metal payment still asks
+  for the old amount.
 
 ## Stores and providers
 
@@ -81,7 +102,7 @@ successful payment and sends it to the tax service:
   dashboard.
 - Refunds are fiscalized manually in the LiqPay dashboard ("РРО → Каса →
   Журнал фіскальних операцій").
-- Manual payments recorded by administrators are not fiscalized by the API;
+- Manual and metal payments recorded by administrators are not fiscalized by the API;
   issue their receipts where the money was taken.
 
 LiqPay setup (dashboard, section "РРО", in each shop): connect the company or

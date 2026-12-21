@@ -21,7 +21,9 @@ import type {
   ImageAsset,
   JewelrySpecification,
   LabSpecification,
+  MetalOffer,
   RequestImage,
+  RequestModelFile,
 } from './common.schema';
 import { customers } from './customers.schema';
 import { orders, SelectedOption } from './orders.schema';
@@ -101,6 +103,13 @@ export const customRequests = appSchema.table(
     specification: jsonb('specification').$type<JewelrySpecification>(),
     /** Gripr Lab: the model to design; never changed after submission. */
     labSpecification: jsonb('lab_specification').$type<LabSpecification>(),
+    /** Gripr: the customer's own model files. */
+    modelFiles: jsonb('model_files')
+      .$type<RequestModelFile[]>()
+      .notNull()
+      .default([]),
+    /** Gripr: metal the customer has, described before staff weigh it. */
+    metalOffer: jsonb('metal_offer').$type<MetalOffer>(),
     desiredMetal: text('desired_metal'),
     ringSize: real('ring_size'),
     quoteTitle: text('quote_title'),

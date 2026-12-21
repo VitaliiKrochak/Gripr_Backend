@@ -57,7 +57,11 @@ function metal(
     family,
     fineness,
     purePricePerGram,
-    profile: defaultMetalProfile(family, fineness),
+    profile: {
+      ...defaultMetalProfile(family, fineness),
+      // The fixed margins of the pricing sheet.
+      marginPerGram: family === 'gold' ? 150_000 : 35_000,
+    },
   };
   return {
     id,
@@ -204,6 +208,7 @@ describe('planProductPrices', () => {
         quantity: 2,
         unitPrice: 0,
         purchasePrice: 50_000,
+        stoneMultiplier: null,
         settingType: 'prong',
         cut: 'oval',
         sizeMm: 2.5,
@@ -213,6 +218,7 @@ describe('planProductPrices', () => {
         quantity: 1,
         unitPrice: 12_300,
         purchasePrice: null,
+        stoneMultiplier: null,
         settingType: null,
         cut: null,
         sizeMm: null,
@@ -227,9 +233,30 @@ describe('planProductPrices', () => {
     expect(quote({ stones }, result, 0)).toBe(goldVariant.totalPrice + 12_300);
   });
 
+  it('prices a row of stones as in the calculator', () => {
+    const row = (stoneMultiplier: number | null): PlanStone => ({
+      quantity: 60,
+      unitPrice: 0,
+      purchasePrice: 1_000,
+      stoneMultiplier,
+      settingType: null,
+      cut: null,
+      sizeMm: null,
+      settingCost: 0,
+    });
+    const unit = (stone: PlanStone) =>
+      plan({ stones: [stone] }).stoneUnitPrices;
+
+    // (3,950 UAH / 60 + 5% of 10 UAH) / 0.91, rounded up to 1 UAH.
+    expect(unit(row(null))).toEqual([7_300]);
+    // (10 UAH × 3 + 5% of 10 UAH) / 0.91.
+    expect(unit(row(3))).toEqual([3_400]);
+  });
+
   it('prices stone choices like fixed stones and keeps hand-priced choices', () => {
     const diamond = {
       purchasePrice: 400_000,
+      stoneMultiplier: null,
       settingType: 'prong' as const,
       cut: 'round' as const,
       settingCost: 0,
@@ -270,6 +297,13 @@ describe('planProductPrices', () => {
         groupIndex: 1,
         valueIndex: 0,
         priceDelta: 3 * fixed.stoneUnitPrices[0],
+        stone: expect.objectContaining({
+          cost: 1_200_000,
+          // 12,000 UAH: 50 × 30 + 450 × 5 + 11,500 × 2.
+          price: 2_675_000,
+          manual: false,
+          belowMinimum: false,
+        }) as unknown,
       },
     ]);
     expect(result.variants).toEqual(plan({}).variants);

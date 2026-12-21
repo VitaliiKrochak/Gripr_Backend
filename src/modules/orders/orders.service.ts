@@ -1018,6 +1018,14 @@ export class OrdersService {
         type: payment.type,
         status: payment.status,
         amount: payment.amount,
+        // Without the rates and the deduction.
+        metal: payment.metal && {
+          rows: payment.metal.rows.map(({ family, fineness, weightGrams }) => ({
+            family,
+            fineness,
+            weightGrams,
+          })),
+        },
         createdAt: payment.createdAt,
         paidAt: payment.paidAt,
       })),

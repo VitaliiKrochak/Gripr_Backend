@@ -147,14 +147,17 @@ in `priceDelta`, added to the cost before the markup.
 
 ## Model files
 
-Customers upload models for custom prints and modeling requests, staff
+Customers upload models for custom prints, modeling requests, and
+[jewelry requests](custom.requests.md#model-files-and-metal); staff
 upload the model of a Lab product and the finished file of a
 [modeling order](orders.md#gripr-lab-modeling). Files live in the private
 Supabase Storage bucket `lab-models` (see
 [architecture](../architecture.md#supabase)): customer files under
 `customers/<userId>/<fileId>.<ext>`, product files under
 `products/<productId>/<fileId>.<ext>`, and delivered files under
-`deliverables/<orderId>/<fileId>.<ext>`. Rows are in `print_files`, owned by
+`deliverables/<orderId>/<fileId>.<ext>`. Models staff measure for the
+[price calculator](pricing.md#metal-weight-from-a-model) have no owner and are
+under `calculator/<fileId>.<ext>`. Rows are in `print_files`, owned by
 at most one customer, product, or order. All upload and download routes
 answer `503` when `SUPABASE_SECRET_KEY` is not set.
 
@@ -183,17 +186,18 @@ Customer (`/api/customers/me/print-files`, own files only, `404` for others):
 - `POST /:id/complete`: confirm the upload.
 - `GET /:id`: status and measurements.
 - `DELETE /:id` (`204`): deletes the row and the stored object; `409` while
-  the file is in a print request that is not cancelled or rejected, or is the
-  source file of a Gripr Lab [custom request](custom.requests.md#gripr-lab-modeling)
-  that is open or accepted into an order that is not closed.
+  the file is in a print request that is not cancelled or rejected, or belongs
+  to a [custom request](custom.requests.md) (a jewelry model or the source file
+  of a Gripr Lab request) that is open or accepted into an order that is not closed.
 
 Delivered files of an order are uploaded and downloaded through the
 [order routes](orders.md#gripr-lab-modeling).
 
 Admin (`/api/print-files`):
 
-- `POST /` with `{ "productId", "fileName", "sizeBytes" }`: start a staff
-  upload for a Lab product (`404` unknown product, `400` Gripr product).
+- `POST /` with `{ "productId"?, "fileName", "sizeBytes" }`: start a staff
+  upload for a Lab product (`404` unknown product, `400` Gripr product), or,
+  without `productId`, of a model for the price calculator.
 - `GET /?productId=`: the product's files, newest first.
 - `GET /:id`: any file, with `customerId`, `productId`, and `orderId`.
 - `POST /:id/complete`: confirm a staff upload.
@@ -242,7 +246,7 @@ change the product until it is saved again.
 ### Cleanup
 
 A nightly job (03:30 Europe/Kyiv) deletes uploads still `uploading` after 24
-hours, customer files after 30 days, and files whose customer, product, or
+hours, calculator files after 24 hours, customer files after 30 days, and files whose customer, product, or
 order was deleted (the row keeps no owner), together with their stored
 objects. Delivered files stay with their order. It also marks files
 `analyzing` for more than an hour (interrupted by a restart) as `failed`. A
@@ -250,8 +254,8 @@ customer file older than 30 days stays while a print request needs it:
 requests being reviewed, confirmed, or in the cart; ordered requests until
 their order is closed (delivered, completed, cancelled, or refunded) and
 unchanged for 30 days; and drafts, rejected, and cancelled requests changed
-in the last 30 days. The same holds for the source file of a Gripr Lab
-custom request (or one of its proposals): it stays while the request is
+in the last 30 days. The same holds for the files of a jewelry request
+and the source file of a Gripr Lab request (or one of its proposals): it stays while the request is
 open, while its order is not closed, and for 30 days after either last
 changed.
 

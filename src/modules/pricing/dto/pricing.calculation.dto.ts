@@ -19,8 +19,20 @@ import {
   ProductOptionGroupInputDto,
   ProductStoneInputDto,
 } from '../../catalog/dto/product.dto';
-import { ITEM_LINE_KEYS, MARGIN_STATUSES } from '../pricing.engine';
-import type { ItemLineKey, MarginStatus } from '../pricing.engine';
+import {
+  MetalPaymentRowDto,
+  MetalValuationDto,
+} from './pricing.metal.payment.dto';
+import {
+  ITEM_LINE_KEYS,
+  MARGIN_STATUSES,
+  PRICE_PART_KEYS,
+} from '../pricing.engine';
+import type {
+  ItemLineKey,
+  MarginStatus,
+  PricePartKey,
+} from '../pricing.engine';
 import {
   LABOR_TYPES,
   PRICING_SCENARIOS,
@@ -35,6 +47,18 @@ import type {
   StoneCut,
   Worker,
 } from '../pricing.settings';
+import {
+  STEP_INPUT_KEYS,
+  STEP_KEYS,
+  STEP_REASONS,
+  STEP_UNITS,
+} from '../pricing.steps';
+import type {
+  StepInputKey,
+  StepKey,
+  StepReason,
+  StepUnit,
+} from '../pricing.steps';
 import { PLAN_WARNINGS } from '../product.price.plan';
 import type { PlanWarning } from '../product.price.plan';
 import {
@@ -54,6 +78,16 @@ export class CalculatorStoneDto {
   @IsInt()
   @Min(0)
   purchasePrice: number;
+
+  /**
+   * Hand-entered multiplier of the purchase price, may be below the minimum;
+   * `null` uses the sliding margin.
+   */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  stoneMultiplier: number | null = null;
 
   @ApiProperty({ enum: SETTING_TYPES, nullable: true, required: false })
   @IsOptional()
@@ -139,11 +173,30 @@ export class CalculatePriceDto {
   @IsBoolean()
   clientMetal = false;
 
-  /** Approved finished weight, grams. */
+  /**
+   * Approved finished weight, grams. Without it the weight is calculated from
+   * `modelVolumeCm3`; one of the two is required.
+   */
+  @IsOptional()
   @IsNumber()
   @Min(0)
   @Max(10_000)
-  weightGrams: number;
+  weightGrams: number | null = null;
+
+  /** Volume of the 3D model of the piece; 1 cm³ is 1 ml of a model file. */
+  @IsOptional()
+  @IsNumber()
+  @Min(0.0001)
+  @Max(1000)
+  modelVolumeCm3: number | null = null;
+
+  /** Metal the customer pays with; it does not change the price. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => MetalPaymentRowDto)
+  metalPayments: MetalPaymentRowDto[] = [];
 
   @ApiProperty({ enum: LABOR_TYPES })
   @IsIn(LABOR_TYPES)
@@ -239,6 +292,85 @@ export class PriceLineDto {
   final: number;
 }
 
+/** Earnings on a cost, before tax and the payment fee. Money in kopiykas. */
+export class PartMarginDto {
+  cost: number;
+  /** Customer price after the discount, before tax and the payment fee. */
+  price: number;
+  profit: number;
+  /** Profit as a share of the price; `null` without a price. */
+  @ApiProperty({ type: Number, nullable: true })
+  margin: number | null;
+  /** Price divided by the cost; `null` without a cost. */
+  @ApiProperty({ type: Number, nullable: true })
+  multiplier: number | null;
+}
+
+export class PricePartDto extends PartMarginDto {
+  /** `metal` includes the metal buffer and the metal margin. */
+  @ApiProperty({ enum: PRICE_PART_KEYS })
+  key: PricePartKey;
+  /** The owner's pay for work; it is not counted as profit. */
+  ownerPay: number;
+}
+
+export class StoneMarginDto extends PartMarginDto {
+  /** Price before the discount without the hand-entered multiplier. */
+  automaticPrice: number;
+  /** The multiplier was entered by hand. */
+  manual: boolean;
+  /** Hand-entered price below the minimum stone multiplier. */
+  belowMinimum: boolean;
+}
+
+export class StoneRowResultDto extends StoneMarginDto {
+  /** Position of the stone in the request. */
+  index: number;
+}
+
+export class StepInputDto {
+  @ApiProperty({ enum: STEP_INPUT_KEYS })
+  key: StepInputKey;
+  value: number;
+  @ApiProperty({ enum: STEP_UNITS })
+  unit: StepUnit;
+}
+
+/** Part of a cost priced by one tier of a sliding margin. */
+export class SlidingPartDto {
+  from: number;
+  @ApiProperty({ type: Number, nullable: true })
+  upTo: number | null;
+  multiplier: number;
+  cost: number;
+  price: number;
+}
+
+/** One step of the calculation; the frontend turns the keys into texts. */
+export class CalculationStepDto {
+  @ApiProperty({ enum: STEP_KEYS })
+  key: StepKey;
+  /** Price line the result is added to; `null` for intermediate values. */
+  @ApiProperty({ enum: ITEM_LINE_KEYS, nullable: true })
+  line: string | null;
+  /** Position of the stone, service, or fitting in the request. */
+  @ApiProperty({ type: Number, nullable: true })
+  index: number | null;
+  @ApiProperty({ type: [StepInputDto] })
+  inputs: StepInputDto[];
+  @ApiProperty({ type: [SlidingPartDto], nullable: true })
+  tiers: SlidingPartDto[] | null;
+  /** Why this value was used. */
+  @ApiProperty({ enum: STEP_REASONS })
+  reason: StepReason;
+  result: number;
+  /** Automatic value replaced by a fixed or hand-entered one. */
+  @ApiProperty({ type: Number, nullable: true })
+  automatic: number | null;
+  @ApiProperty({ enum: STEP_UNITS })
+  unit: StepUnit;
+}
+
 export class ItemParametersDto {
   alloyPricePerGram: number;
   marginPerGram: number;
@@ -255,6 +387,15 @@ export class ItemParametersDto {
 export class ItemResultDto {
   @ApiProperty({ type: [PriceLineDto] })
   lines: PriceLineDto[];
+  /** Margin of every part; the profits add up to the business profit. */
+  @ApiProperty({ type: [PricePartDto] })
+  parts: PricePartDto[];
+  /** Margin of every row of stones that the business sells. */
+  @ApiProperty({ type: [StoneRowResultDto] })
+  stoneRows: StoneRowResultDto[];
+  /** How the price was calculated, in order. */
+  @ApiProperty({ type: [CalculationStepDto] })
+  steps: CalculationStepDto[];
   parameters: ItemParametersDto;
   purchaseWeightGrams: number;
   lossGrams: number;
@@ -268,7 +409,10 @@ export class ItemResultDto {
   ownerPay: number;
   hiredWages: number;
   businessProfit: number;
+  /** Business profit as a share of the final price. */
   margin: number;
+  /** The same profit without tax and fee in the price, as in `parts`. */
+  marginBeforeTax: number;
   @ApiProperty({ enum: MARGIN_STATUSES })
   marginStatus: MarginStatus;
   belowMinProfit: boolean;
@@ -277,6 +421,9 @@ export class ItemResultDto {
 }
 
 export class ModelResultDto {
+  /** How the price was calculated, in order. */
+  @ApiProperty({ type: [CalculationStepDto] })
+  steps: CalculationStepDto[];
   designerPay: number;
   ownerPay: number;
   hiredWage: number;
@@ -339,6 +486,36 @@ export class MetalQuoteDto {
   purePricePerGram: number;
 }
 
+/** Metal a 3D model needs. */
+export class VolumeWeightDto {
+  volumeCm3: number;
+  densityGPerCm3: number;
+  /** The density is an estimate from the fineness, not saved for the metal. */
+  densityIsDefault: boolean;
+  /** Weight of the finished piece. */
+  weightGrams: number;
+  /** Metal to buy, with the casting and polishing loss. */
+  purchaseWeightGrams: number;
+}
+
+/** Payment with the customer's metal. Amounts are `null` while a row has no value. */
+export class MetalPaymentResultDto extends MetalValuationDto {
+  /** Part of the project price the metal covers. */
+  @ApiProperty({ type: Number, nullable: true })
+  applied: number | null;
+  /** Left to pay with money. */
+  @ApiProperty({ type: Number, nullable: true })
+  remaining: number | null;
+  /** Value of the metal above the price. */
+  @ApiProperty({ type: Number, nullable: true })
+  excess: number | null;
+  /** Payments of the project after the metal, which covers the first ones first. */
+  @ApiProperty({ type: [ProjectPaymentDto] })
+  stages: ProjectPaymentDto[];
+  @ApiProperty({ type: [CalculationStepDto] })
+  steps: CalculationStepDto[];
+}
+
 export class PriceCalculationDto {
   @ApiProperty({ type: MetalQuoteDto, nullable: true })
   metal: MetalQuoteDto | null;
@@ -348,6 +525,12 @@ export class PriceCalculationDto {
   @ApiProperty({ type: ModelResultDto, nullable: true })
   model: ModelResultDto | null;
   project: ProjectResultDto;
+  /** `null` without `modelVolumeCm3` or a known density. */
+  @ApiProperty({ type: VolumeWeightDto, nullable: true })
+  volumeWeight: VolumeWeightDto | null;
+  /** `null` without `metalPayments`. */
+  @ApiProperty({ type: MetalPaymentResultDto, nullable: true })
+  metalPayment: MetalPaymentResultDto | null;
 }
 
 /** Unsaved product editor state to price. */
@@ -398,6 +581,8 @@ export class ProductOptionPriceDto {
   groupIndex: number;
   valueIndex: number;
   priceDelta: number;
+  /** Sale of the stones without setting, before tax and the payment fee. */
+  stone: StoneMarginDto;
 }
 
 export class ProductPricePreviewDto {

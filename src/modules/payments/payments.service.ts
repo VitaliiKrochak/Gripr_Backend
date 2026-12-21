@@ -18,7 +18,13 @@ import {
 import { nextPayment } from '../orders/order.balance';
 import { orderReference } from '../orders/order.reference';
 import { OrdersService } from '../orders/orders.service';
-import type { ManualPaymentDto, PaymentCheckoutDto } from './payment.dto';
+import { PricingService } from '../pricing/pricing.service';
+import type {
+  ManualPaymentDto,
+  MetalPaymentDto,
+  PaymentCheckoutDto,
+} from './payment.dto';
+import { metalPaymentAmount, MetalPaymentError } from './payment.metal';
 import { PAYMENT_PROVIDER } from './payment.provider';
 import type { PaymentProvider } from './payment.provider';
 import { receiptLines } from './payment.receipt';
@@ -40,6 +46,7 @@ export class PaymentsService {
     @Inject(DATABASE) private readonly db: Database,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     private readonly orders: OrdersService,
+    private readonly pricing: PricingService,
   ) {}
 
   /**
@@ -204,5 +211,52 @@ export class PaymentsService {
       });
       await this.orders.applyPayment(tx, orderId, dto.amount, adminId);
     });
+  }
+
+  /**
+   * Records the customer's metal as a payment for a jewelry order. The value
+   * is calculated here and stored with the rates it was calculated from.
+   */
+  async recordMetal(
+    orderId: string,
+    dto: MetalPaymentDto,
+    adminId: string,
+  ): Promise<void> {
+    const valuation = await this.pricing.metalValue(dto.rows);
+
+    await this.db.transaction(async (tx) => {
+      const order = await this.orders.lock(tx, orderId);
+      const amount = this.metalAmount(order, valuation.total, dto.amount);
+
+      await tx.insert(payments).values({
+        orderId,
+        type: 'metal',
+        merchant: order.store,
+        status: 'success',
+        amount,
+        metal: valuation,
+        note: dto.note,
+        paidAt: new Date(),
+      });
+      await this.orders.applyPayment(tx, orderId, amount, adminId);
+    });
+  }
+
+  private metalAmount(
+    order: Parameters<typeof metalPaymentAmount>[0],
+    value: number | null,
+    requested?: number,
+  ): number {
+    try {
+      return metalPaymentAmount(order, value, requested);
+    } catch (error) {
+      if (error instanceof MetalPaymentError) {
+        throw error.conflict
+          ? new ConflictException(error.message)
+          : new BadRequestException(error.message);
+      }
+
+      throw error;
+    }
   }
 }

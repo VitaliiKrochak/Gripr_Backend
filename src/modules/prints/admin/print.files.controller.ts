@@ -24,7 +24,7 @@ import { AdminGuard } from '../../../shared/guards/admin.guard';
 import {
   AdminPrintFileDto,
   AdminPrintFileUploadDto,
-  CreateProductPrintFileDto,
+  CreateStaffPrintFileDto,
   MeasurePrintFileDto,
   PrintFileDownloadDto,
   PrintFileQueryDto,
@@ -40,13 +40,14 @@ export class AdminPrintFilesController {
 
   @Post()
   @ApiOperation({
-    summary: 'Get a signed URL to upload the staff model of a Lab product',
+    summary:
+      'Get a signed URL to upload the staff model of a Lab product, or a model to measure for the price calculator',
   })
   @ApiCreatedResponse({ type: AdminPrintFileUploadDto })
   create(
-    @Body() dto: CreateProductPrintFileDto,
+    @Body() dto: CreateStaffPrintFileDto,
   ): Promise<AdminPrintFileUploadDto> {
-    return this.printFiles.createForProduct(dto);
+    return this.printFiles.createForStaff(dto);
   }
 
   @Get()

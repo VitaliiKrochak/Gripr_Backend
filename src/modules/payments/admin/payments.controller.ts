@@ -17,7 +17,7 @@ import { CurrentUser } from '../../../shared/decorators/current.user.decorator';
 import { AdminGuard } from '../../../shared/guards/admin.guard';
 import { AdminOrderDto } from '../../orders/dto/order.dto';
 import { OrdersService } from '../../orders/orders.service';
-import { ManualPaymentDto } from '../payment.dto';
+import { ManualPaymentDto, MetalPaymentDto } from '../payment.dto';
 import { PaymentsService } from '../payments.service';
 
 @ApiTags('Admin: orders')
@@ -41,6 +41,20 @@ export class AdminPaymentsController {
     @Body() dto: ManualPaymentDto,
   ): Promise<AdminOrderDto> {
     await this.paymentsService.recordManual(orderId, dto, user.id);
+    return this.ordersService.get(orderId);
+  }
+
+  @Post('metal')
+  @ApiOperation({
+    summary: "Record a customer's weighed metal as a payment (jewelry only)",
+  })
+  @ApiCreatedResponse({ type: AdminOrderDto })
+  async recordMetal(
+    @CurrentUser() user: User,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() dto: MetalPaymentDto,
+  ): Promise<AdminOrderDto> {
+    await this.paymentsService.recordMetal(orderId, dto, user.id);
     return this.ordersService.get(orderId);
   }
 }

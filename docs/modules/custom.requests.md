@@ -35,6 +35,25 @@ Responses also return `coverImage` (`{ url, alt }` or `null`): the first
 `piece` image, else the first image. The order made from the request uses the
 same picture.
 
+## Model files and metal
+
+Both are only for Gripr requests (`400` for Gripr Lab, which has
+`labSpecification.sourceFileId`) and never change after submission.
+
+- `modelFileIds`: up to 5 of the customer's own [model files](prints.md#model-files)
+  (STL, OBJ, 3MF, ZIP, or STEP). Another customer's file and one that is not
+  uploaded or failed answer `400`. Responses return `modelFiles` with `id` and
+  `name`; staff also get `status`, `error`, `sizeBytes`, `volumeMl`, `sizeMm`,
+  `isWatertight`, and `warnings` (without `exceeds_build_volume`, which is about
+  the Lab printer). `status` is `null` for a deleted file. Staff download files
+  with `GET /api/print-files/:id/download`. Files stay like the source file of a
+  Lab request.
+- `metalOffer`: metal the customer has. `use` is `payment` (instead of money),
+  `piece` (make the piece from it), or `advice`; `items` (1 to 5) have `family`,
+  and optional `fineness`, `weightGrams`, and `description`. It is information
+  for staff: no value is shown, and nothing is credited until staff record a
+  [metal payment](payments.md#payment-with-metal) in the order.
+
 ## Customer routes
 
 [Guests](customers.md#guests) use the same routes for their own requests, but
@@ -48,7 +67,9 @@ must send `contactPhone` (`400` without it). Staff see `customer.isGuest`.
   [reference images](#reference-images)), `budgetMin`, `budgetMax`
   (kopiykas), the contact (`contactMethod`, `contactValue`, and
   `contactPhone`, by default the sign-in phone; see
-  [preferred contact](customers.md#preferred-contact)), `specification`, and the legacy `desiredMetal` and `ringSize`.
+  [preferred contact](customers.md#preferred-contact)), `specification`,
+  `modelFileIds` and `metalOffer` (see
+  [model files and metal](#model-files-and-metal)), and the legacy `desiredMetal` and `ringSize`.
   With `productId` (a published product) and optional `optionValueIds`, the
   request is a customization (`source: "customization"`): the product type
   comes from the product and the configured options are stored as

@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   Inject,
   Injectable,
   NotFoundException,
@@ -33,10 +34,14 @@ import {
   castingTariff,
   combineProject,
   marginalPricePerGram,
+  metalMarginPerGram,
 } from './pricing.engine';
 import { purePricePerGram } from './pricing.market';
+import { payWithMetal, valueMetal } from './pricing.metal.value';
+import type { MetalPaymentRow, MetalValuation } from './pricing.metal.value';
 import { RATE_CODES, SPOT_CODE_BY_FAMILY } from './pricing.settings';
 import type { PricingSettings, RateCode } from './pricing.settings';
+import { metalDensity, volumeWeight } from './pricing.volume';
 import { planProductPrices, resolveServices } from './product.price.plan';
 import { ProductPricingService, SETTINGS_ID } from './product.pricing.service';
 import type { PricingContext } from './product.pricing.service';
@@ -156,6 +161,12 @@ export class PricingService {
     return toPricingMetal(ctx.metals.get(id)!, ctx);
   }
 
+  /** Values the customer's metal at the present rates. */
+  async metalValue(rows: MetalPaymentRow[]): Promise<MetalValuation> {
+    const ctx = await this.productPricing.context();
+    return valueMetal(rows, ctx.rates, ctx.settings);
+  }
+
   async calculate(dto: CalculatePriceDto): Promise<PriceCalculationDto> {
     const ctx = await this.productPricing.context();
     const metal = dto.metalId ? ctx.metals.get(dto.metalId) : null;
@@ -164,11 +175,30 @@ export class PricingService {
       throw new NotFoundException('Metal not found');
     }
 
+    const fromModel =
+      dto.modelVolumeCm3 !== null && metal
+        ? volumeWeight(
+            dto.modelVolumeCm3,
+            metal.quote,
+            dto.overrides.lossRate ?? ctx.settings.lossRate,
+          )
+        : null;
+    const weightGrams = dto.weightGrams ?? fromModel?.weightGrams;
+
+    if (weightGrams === undefined) {
+      throw new BadRequestException(
+        dto.modelVolumeCm3 === null
+          ? 'Enter weightGrams or modelVolumeCm3'
+          : 'The density of the metal is unknown; enter weightGrams',
+      );
+    }
+
     const item = calculateItem(
       {
         metal: metal?.quote ?? null,
         clientMetal: dto.clientMetal,
-        weightGrams: dto.weightGrams,
+        weightGrams,
+        weightFromVolume: dto.weightGrams === null ? fromModel : null,
         laborType: dto.laborType,
         laborHours: dto.laborHours,
         jeweler: dto.jeweler,
@@ -188,6 +218,7 @@ export class PricingService {
       ctx.settings,
     );
     const model = dto.model ? calculateModel(dto.model, ctx.settings) : null;
+    const project = combineProject(item, model);
 
     return {
       metal: metal
@@ -202,7 +233,14 @@ export class PricingService {
       usdRate: ctx.usdRate,
       item,
       model,
-      project: combineProject(item, model),
+      project,
+      volumeWeight: fromModel,
+      metalPayment: dto.metalPayments.length
+        ? payWithMetal(
+            valueMetal(dto.metalPayments, ctx.rates, ctx.settings),
+            project,
+          )
+        : null,
     };
   }
 
@@ -218,6 +256,7 @@ export class PricingService {
           quantity: stone.quantity,
           unitPrice: stone.unitPrice,
           purchasePrice: stone.purchasePrice ?? null,
+          stoneMultiplier: stone.stoneMultiplier ?? null,
           settingType: stone.settingType ?? null,
           cut: stone.cut ?? null,
           sizeMm: stone.sizeMm ?? null,
@@ -235,6 +274,7 @@ export class PricingService {
             stoneSizeMm: value.stoneSizeMm ?? null,
             stoneQuantity: value.stoneQuantity ?? 1,
             purchasePrice: value.purchasePrice ?? null,
+            stoneMultiplier: value.stoneMultiplier ?? null,
             settingType: value.settingType ?? null,
             cut: value.cut ?? null,
             settingCost: value.settingCost ?? 0,
@@ -255,6 +295,7 @@ function toPricingMetal(
 ): PricingMetalDto {
   const { row, quote } = metal;
   const casting = castingTariff(quote, ctx.settings);
+  const alloy = alloyPricePerGram(quote);
 
   return {
     id: row.id,
@@ -268,7 +309,10 @@ function toPricingMetal(
     profile: quote.profile,
     profileIsDefault: row.pricingProfile == null,
     purePricePerGram: quote.purePricePerGram,
-    alloyPricePerGram: alloyPricePerGram(quote),
+    alloyPricePerGram: alloy,
+    marginPerGram: metalMarginPerGram(alloy, quote.profile, ctx.settings)
+      .margin,
+    densityGPerCm3: metalDensity(quote),
     castingCostPerGram: casting.cost,
     castingPricePerGram: casting.price,
     suggestedPricePerGram:

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import {
@@ -5,6 +6,8 @@ import {
   orderItems,
 } from '../src/integrations/database/database.schema';
 import type { JewelrySpecification } from '../src/integrations/database/database.schema';
+import { PrintFilesService } from '../src/modules/prints/print.files.service';
+import { binaryStl, cube } from './support/mesh.fixtures';
 import { DELIVERY } from './support/order.fixtures';
 import {
   cookieFor,
@@ -181,6 +184,156 @@ describe('Custom request details (e2e)', () => {
         },
       ]);
     }
+  });
+
+  describe('model files and metal', () => {
+    const DAY = 86_400_000;
+
+    async function upload(name: string, cookie = customer, complete = true) {
+      const created = await request(server())
+        .post('/api/customers/me/print-files')
+        .set('Cookie', cookie)
+        .send({ fileName: name, sizeBytes: 684 })
+        .expect(201);
+      const { file, storagePath } = created.body as {
+        file: { id: string };
+        storagePath: string;
+      };
+
+      if (complete) {
+        context.storage.put(storagePath, binaryStl(cube(300)));
+        await request(server())
+          .post(`/api/customers/me/print-files/${file.id}/complete`)
+          .set('Cookie', cookie)
+          .expect(200);
+      }
+
+      return { id: file.id, storagePath };
+    }
+
+    it('takes the model files of the customer', async () => {
+      const [ring, stone] = [await upload('ring.stl'), await upload('b.stl')];
+      const foreign = await upload('c.stl', cookieFor('otherCustomer'));
+      const unfinished = await upload('d.stl', customer, false);
+
+      for (const modelFileIds of [
+        [foreign.id],
+        [unfinished.id],
+        [ring.id, ring.id],
+        ['not-an-id'],
+        Array.from({ length: 6 }, () => randomUUID()),
+      ]) {
+        await create({ modelFileIds }).expect(400);
+      }
+      await create({
+        store: 'lab',
+        productType: 'miniature',
+        labSpecification: { deliverable: 'file' },
+        modelFileIds: [ring.id],
+      }).expect(400);
+
+      const created = await create({
+        modelFileIds: [stone.id, ring.id],
+      }).expect(201);
+      expect(created.body.modelFiles).toEqual([
+        { id: stone.id, name: 'b.stl' },
+        { id: ring.id, name: 'ring.stl' },
+      ]);
+
+      const id = created.body.id as string;
+      const staff = async () =>
+        (
+          await request(server())
+            .get(`/api/custom-requests/${id}`)
+            .set('Cookie', admin)
+            .expect(200)
+        ).body as {
+          modelFiles: Array<{ status: string; warnings: string[] }>;
+        };
+      let seen = await staff();
+
+      for (
+        let attempt = 0;
+        attempt < 100 &&
+        seen.modelFiles.some((file) => file.status === 'analyzing');
+        attempt += 1
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        seen = await staff();
+      }
+
+      // The build volume of the Lab printer does not matter for jewelry.
+      expect(seen.modelFiles).toMatchObject([
+        { id: stone.id, status: 'analyzed', warnings: [] },
+        { id: ring.id, sizeMm: { x: 300, y: 300, z: 300 } },
+      ]);
+
+      // An open request keeps its files; a closed one frees them later.
+      await request(server())
+        .delete(`/api/customers/me/print-files/${ring.id}`)
+        .set('Cookie', customer)
+        .expect(409);
+      const files = context.app.get(PrintFilesService);
+      await files.cleanup(new Date(Date.now() + 60 * DAY));
+      expect(context.storage.objects.has(ring.storagePath)).toBe(true);
+
+      await request(server())
+        .post(`/api/customers/me/custom-requests/${id}/decline`)
+        .set('Cookie', customer)
+        .expect((response) => expect(response.status).toBeLessThan(300));
+      await files.cleanup(new Date(Date.now() + 29 * DAY));
+      expect(context.storage.objects.has(ring.storagePath)).toBe(true);
+      await files.cleanup(new Date(Date.now() + 31 * DAY));
+      expect(context.storage.objects.has(ring.storagePath)).toBe(false);
+      expect((await staff()).modelFiles).toMatchObject([
+        { name: 'b.stl', status: null },
+        { name: 'ring.stl', status: null },
+      ]);
+    });
+
+    it('takes the metal the customer has', async () => {
+      const gold = { family: 'gold', fineness: 585, weightGrams: 4.2 };
+
+      for (const metalOffer of [
+        { use: 'sell', items: [gold] },
+        { use: 'payment', items: [] },
+        { use: 'payment', items: [{ ...gold, family: 'wood' }] },
+      ]) {
+        await create({ metalOffer }).expect(400);
+      }
+      await create({
+        store: 'lab',
+        productType: 'miniature',
+        labSpecification: { deliverable: 'file' },
+        metalOffer: { use: 'payment', items: [gold] },
+      }).expect(400);
+
+      const created = await create({
+        metalOffer: {
+          use: 'payment',
+          items: [
+            { ...gold, description: '  Дві старі каблучки ' },
+            { family: 'other' },
+          ],
+        },
+      }).expect(201);
+      expect(created.body.metalOffer).toEqual({
+        use: 'payment',
+        items: [
+          { ...gold, description: 'Дві старі каблучки' },
+          {
+            family: 'other',
+            fineness: null,
+            weightGrams: null,
+            description: null,
+          },
+        ],
+      });
+      expect((await create({}).expect(201)).body).toMatchObject({
+        metalOffer: null,
+        modelFiles: [],
+      });
+    });
   });
 
   it('completes requests and orders saved before topics and cuts', async () => {

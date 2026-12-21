@@ -65,7 +65,7 @@ and `{ "number": "GR-1042" }` (or `"1042"`); the answer is the order.
   order numbers cannot be explored. A number in another format is `400`, and an
   order the customer already has is simply returned.
 - Five failures within an hour lead to `429`, also for a correct number.
-- The order moves with its custom and print requests, their model files, and
+- The order moves with its custom and print requests, all their model files, and
   their conversations. Everything else stays with the guest.
 
 Orders are never attached by phone alone: a guest may mistype the number, and a

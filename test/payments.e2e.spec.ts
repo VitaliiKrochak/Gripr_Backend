@@ -188,6 +188,76 @@ describe('Payments (e2e)', () => {
     });
   });
 
+  it('takes metal as a payment for a jewelry order', async () => {
+    const order = await placeOrder(server(), catalog.ring.id);
+    const pay = (body: object, orderId = order.id, cookie = admin) =>
+      request(server())
+        .post(`/api/orders/${orderId}/payments/metal`)
+        .set('Cookie', cookie)
+        .send(body);
+    const silver = { family: 'silver', fineness: 925, weightGrams: 10 };
+
+    await request(server())
+      .put('/api/pricing/market-rates/XAG')
+      .set('Cookie', admin)
+      // 60 UAH per gram of pure silver.
+      .send({ manualRate: 60 * 31.1034768 })
+      .expect(200);
+
+    await pay({ rows: [silver] }, order.id, customer).expect(403);
+    await pay({ rows: [] }).expect(400);
+    await pay({ rows: [{ ...silver, family: 'other' }] }).expect(400);
+    // The value is calculated by the server: 9.25 g × 60 UAH × 0.9.
+    await pay({ rows: [silver], amount: 49_951 }).expect(400);
+
+    const partial = await pay({
+      rows: [silver],
+      note: 'Старий ланцюжок',
+    }).expect(201);
+    expect(partial.body).toMatchObject({ status: 'paid', paidAmount: 49_950 });
+    expect(partial.body.payments).toMatchObject([
+      {
+        type: 'metal',
+        status: 'success',
+        provider: null,
+        note: 'Старий ланцюжок',
+        metal: { deduction: 0.1, total: 49_950, rows: [silver] },
+      },
+    ]);
+
+    const seen = await request(server())
+      .get(`/api/customers/me/orders/${order.id}`)
+      .set('Cookie', customer)
+      .expect(200);
+    expect(seen.body.payments[0].metal).toEqual({ rows: [silver] });
+    expect(seen.body.payments[0]).not.toHaveProperty('note');
+
+    const due = order.total - 49_950;
+    expect(await startPayment(order.id)).toMatchObject({
+      type: 'remainder',
+      amount: due,
+    });
+
+    const valuable = { ...silver, manualValue: order.total * 2 };
+    await pay({ rows: [valuable], amount: due + 1 }).expect(409);
+    const full = await pay({ rows: [valuable] }).expect(201);
+    expect(full.body).toMatchObject({
+      paidAmount: order.total,
+      nextPayment: null,
+    });
+    await pay({ rows: [silver] }).expect(409);
+
+    const summary = await request(server())
+      .get('/api/dashboard/summary')
+      .set('Cookie', admin)
+      .expect(200);
+    expect(summary.body.revenue).toMatchObject({
+      metal: order.total,
+      metalLast30Days: order.total,
+    });
+    expect(summary.body.revenue.total).toBeGreaterThan(order.total);
+  });
+
   it('refuses online payment for a store without a LiqPay account', async () => {
     const config = getLiqPayConfig();
     const withoutLab = await createTestApp([

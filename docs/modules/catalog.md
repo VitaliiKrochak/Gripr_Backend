@@ -105,7 +105,9 @@ state in one request, in one transaction:
 
 - `stones`: stone groups with `gemstoneId`, `variation`, `sizeMm`, `carat`,
   `quantity`, and `unitPrice` (per stone, kopiykas), plus the calculator
-  inputs `purchasePrice`, `settingType`, `cut`, and `settingCost`.
+  inputs `purchasePrice`, `stoneMultiplier` (hand-entered multiplier of the
+  purchase price, `null` is automatic), `settingType`, `cut`, and
+  `settingCost`.
 - `optionGroups`: groups with their `values`.
 - `images`: images with `publicId`, `url`, `alt`, `width`, `height`, and
   `optionValueId`.
@@ -188,7 +190,8 @@ option of the same kind), plus `priceDelta` (kopiykas, may be negative),
 `pricePerGram` on metal values (the metal's customer price per gram on this
 product; `null` uses the metal's own price, and other kinds always store
 `null`),
-the stone calculator inputs `stoneQuantity`, `purchasePrice`, `settingType`,
+the stone calculator inputs `stoneQuantity`, `purchasePrice`,
+`stoneMultiplier`, `settingType`,
 `cut`, and `settingCost` (used for `stone` groups of automatically priced
 products; never shown on the storefront),
 `weightDeltaGrams`, `productionDaysDelta`, `isDefault` (one per group), and

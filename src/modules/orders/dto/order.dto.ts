@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import {
   CONTACT_METHODS,
+  METAL_FAMILIES,
   MODEL_DELIVERABLES,
   ORDER_ITEM_KINDS,
   ORDER_KINDS,
@@ -14,6 +15,7 @@ import {
 } from '../../../integrations/database/database.schema';
 import type {
   ContactMethod,
+  MetalFamily,
   ModelDeliverable,
   OrderItemKind,
   OrderKind,
@@ -28,6 +30,7 @@ import { ImageDto } from '../../catalog/dto/collection.dto';
 import { SelectedOptionDto } from '../../storefront/storefront.dto';
 import { ContactDto } from '../../../shared/contact/contact.dto';
 import { JewelrySpecificationDto } from '../../../shared/specification/jewelry.specification.dto';
+import { MetalValuationDto } from '../../pricing/dto/pricing.metal.payment.dto';
 import type { NextPayment } from '../order.balance';
 import { REVISION_KINDS } from '../order.modeling';
 import type { RevisionKind } from '../order.modeling';
@@ -97,6 +100,19 @@ export class OrderStatusChangeDto {
   createdAt: Date;
 }
 
+export class PaidMetalRowDto {
+  @ApiProperty({ enum: METAL_FAMILIES })
+  family: MetalFamily;
+  /** Parts per thousand. */
+  fineness: number;
+  weightGrams: number;
+}
+
+export class PaidMetalDto {
+  @ApiProperty({ type: [PaidMetalRowDto] })
+  rows: PaidMetalRowDto[];
+}
+
 export class OrderPaymentDto {
   id: string;
   @ApiProperty({ enum: PAYMENT_TYPES })
@@ -104,11 +120,17 @@ export class OrderPaymentDto {
   @ApiProperty({ enum: PAYMENT_STATUSES })
   status: PaymentStatus;
   amount: number;
+  /** Metal of a `metal` payment, else `null`. */
+  @ApiProperty({ type: PaidMetalDto, nullable: true })
+  metal: PaidMetalDto | null;
   createdAt: Date;
   paidAt: Date | null;
 }
 
 export class AdminOrderPaymentDto extends OrderPaymentDto {
+  /** Metal of a `metal` payment with the values and rates used. */
+  @ApiProperty({ type: MetalValuationDto, nullable: true })
+  declare metal: MetalValuationDto | null;
   /** The store account that receives the money. */
   @ApiProperty({ enum: STORES })
   merchant: Store;

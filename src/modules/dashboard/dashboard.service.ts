@@ -49,6 +49,8 @@ export class DashboardService {
         .select({
           total: sql<number>`coalesce(sum(${payments.amount}), 0)::int`,
           last30Days: sql<number>`coalesce(sum(${payments.amount}) filter (where ${payments.paidAt} >= ${since.toISOString()}), 0)::int`,
+          metal: sql<number>`coalesce(sum(${payments.amount}) filter (where ${payments.type} = 'metal'), 0)::int`,
+          metalLast30Days: sql<number>`coalesce(sum(${payments.amount}) filter (where ${payments.type} = 'metal' and ${payments.paidAt} >= ${since.toISOString()}), 0)::int`,
         })
         .from(payments)
         .innerJoin(orders, eq(orders.id, payments.orderId))
@@ -115,7 +117,7 @@ export class DashboardService {
 
     return {
       ordersByStatus,
-      revenue: { total: revenue.total, last30Days: revenue.last30Days },
+      revenue,
       newCustomRequests,
       publishedProducts,
       lowStockProducts,

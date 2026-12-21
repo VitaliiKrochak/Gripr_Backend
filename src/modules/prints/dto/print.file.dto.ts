@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import {
   IsInt,
   IsNumber,
+  IsOptional,
   IsString,
   IsUUID,
   Max,
@@ -32,10 +33,14 @@ export class CreatePrintFileDto {
   sizeBytes: number;
 }
 
-export class CreateProductPrintFileDto extends CreatePrintFileDto {
-  /** The Lab product the staff copy of the model belongs to. */
+export class CreateStaffPrintFileDto extends CreatePrintFileDto {
+  /**
+   * The Lab product the staff copy of the model belongs to. Without it the
+   * file is only for the price calculator and is deleted after a day.
+   */
+  @IsOptional()
   @IsUUID()
-  productId: string;
+  productId?: string;
 }
 
 export class PrintFileQueryDto {

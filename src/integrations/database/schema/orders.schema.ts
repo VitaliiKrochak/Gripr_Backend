@@ -16,6 +16,7 @@ import {
   timestamps,
 } from './common.schema';
 import type { JewelrySpecification, ModelDeliverable } from './common.schema';
+import type { MetalValuation } from '../../../modules/pricing/pricing.metal.value';
 import { customers } from './customers.schema';
 
 export const ORDER_STATUSES = [
@@ -46,6 +47,8 @@ export const PAYMENT_TYPES = [
   'production_prepayment',
   'remainder',
   'manual',
+  /** The customer's metal, valued by staff. */
+  'metal',
 ] as const;
 export type PaymentType = (typeof PAYMENT_TYPES)[number];
 
@@ -274,6 +277,8 @@ export const payments = appSchema.table(
     providerPaymentId: text('provider_payment_id'),
     providerStatus: text('provider_status'),
     rawCallback: jsonb('raw_callback').$type<Record<string, unknown>>(),
+    /** `metal` payments: how the metal was valued; never recalculated. */
+    metal: jsonb('metal').$type<MetalValuation>(),
     note: text('note'),
     paidAt: timestamp('paid_at', { withTimezone: true }),
     ...timestamps,

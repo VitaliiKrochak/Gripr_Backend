@@ -189,6 +189,16 @@ export class CreateOptionValueDto {
   @Min(0)
   purchasePrice?: number | null;
 
+  /**
+   * Hand-entered multiplier of the purchase price for the price calculator;
+   * `null` uses the sliding margin.
+   */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  stoneMultiplier?: number | null;
+
   @ApiProperty({ enum: SETTING_TYPES, required: false, nullable: true })
   @IsOptional()
   @IsIn(SETTING_TYPES)
@@ -352,6 +362,16 @@ export class ProductStoneInputDto {
   @IsInt()
   @Min(0)
   purchasePrice?: number | null;
+
+  /**
+   * Hand-entered multiplier of the purchase price for the price calculator;
+   * `null` uses the sliding margin.
+   */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  stoneMultiplier?: number | null;
 
   @ApiProperty({ enum: SETTING_TYPES, required: false, nullable: true })
   @IsOptional()
@@ -616,6 +636,7 @@ export class OptionValueDto {
   stoneSizeMm: number | null;
   stoneQuantity: number;
   purchasePrice: number | null;
+  stoneMultiplier: number | null;
   @ApiProperty({ enum: SETTING_TYPES, nullable: true })
   settingType: SettingType | null;
   @ApiProperty({ enum: STONE_CUTS, nullable: true })
@@ -659,6 +680,7 @@ export class ProductStoneDto {
   quantity: number;
   unitPrice: number;
   purchasePrice: number | null;
+  stoneMultiplier: number | null;
   @ApiProperty({ enum: SETTING_TYPES, nullable: true })
   settingType: SettingType | null;
   @ApiProperty({ enum: STONE_CUTS, nullable: true })

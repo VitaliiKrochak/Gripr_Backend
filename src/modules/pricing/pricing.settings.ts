@@ -77,6 +77,13 @@ export interface ServicePreset {
   unitPrice: number;
 }
 
+/** One part of a sliding margin: the cost up to `upTo` × `multiplier`. */
+export interface MarginTier {
+  /** Upper bound of the cost in kopiykas; `null` is the open last tier. */
+  upTo: number | null;
+  multiplier: number;
+}
+
 export type FamilyRates = Record<MetalFamily, number>;
 
 export interface PricingSettings {
@@ -92,12 +99,22 @@ export interface PricingSettings {
   minProfit: number;
   defaultScenario: PricingScenario;
   scenarios: Record<PricingScenario, ScenarioRates>;
-  stoneMarkup: number;
+  /** Sliding margin on the purchase cost of a row of equal stones. */
+  stoneTiers: MarginTier[];
+  /**
+   * Stones are never priced below cost × this automatically, because the risk
+   * of damaging one is high.
+   */
+  stoneMinMultiplier: number;
+  /** Sliding margin on the alloy price per gram. */
+  metalTiers: MarginTier[];
   fittingsMarkup: number;
   /** Markup of the casting tariff when the casting is passed to the customer. */
   castingMarkup: number;
   /** Extra charge on setting customer-supplied stones. */
   clientStoneRisk: number;
+  /** Kept from the market value of metal a customer pays with. */
+  metalPaymentDeduction: number;
   itemPrepayment: number;
   jeweler: { ownerMarkup: number; hired: WorkerRates };
   modeling: {
@@ -118,10 +135,13 @@ export interface PricingSettings {
   services: ServicePreset[];
 }
 
-/** Per-metal pricing; `null` columns fall back to `defaultMetalProfile`. */
+/** Per-metal pricing; without a saved profile `defaultMetalProfile` applies. */
 export interface MetalPricingProfile {
-  /** Margin per gram of the finished piece, kopiykas. */
-  marginPerGram: number;
+  /**
+   * Fixed margin per gram of the finished piece, kopiykas; `null` uses the
+   * sliding margin `metalTiers`.
+   */
+  marginPerGram: number | null;
   /** Supplier markup on the alloy, fraction. */
   purchaseMarkup: number;
   /** Price of the non-precious part of the alloy, kopiykas per gram. */
@@ -135,6 +155,8 @@ export interface MetalPricingProfile {
   /** Minimum customer price of the jewelry work, kopiykas. */
   minLaborBasic: number;
   minLaborComplex: number;
+  /** Grams per cm³ of the alloy; `null` uses the estimate `defaultDensity`. */
+  densityGPerCm3: number | null;
   /** Keep the metal's price per gram in sync with market rates. */
   autoPricePerGram: boolean;
 }
@@ -164,10 +186,21 @@ export const DEFAULT_PRICING_SETTINGS: PricingSettings = {
       risk: 0.05,
     },
   },
-  stoneMarkup: 0.25,
+  stoneTiers: [
+    { upTo: 50 * UAH, multiplier: 30 },
+    { upTo: 500 * UAH, multiplier: 5 },
+    { upTo: null, multiplier: 2 },
+  ],
+  stoneMinMultiplier: 2,
+  metalTiers: [
+    { upTo: 50 * UAH, multiplier: 8 },
+    { upTo: 500 * UAH, multiplier: 2 },
+    { upTo: null, multiplier: 1.25 },
+  ],
   fittingsMarkup: 0.25,
   castingMarkup: 0.25,
-  clientStoneRisk: 0,
+  clientStoneRisk: 0.2,
+  metalPaymentDeduction: 0.1,
   itemPrepayment: 0.5,
   jeweler: {
     ownerMarkup: 0.7,
@@ -323,9 +356,11 @@ export function defaultMetalProfile(
   code = '',
 ): MetalPricingProfile {
   const base = {
+    marginPerGram: null,
     purchaseMarkup: 0.05,
     ligaturePerGram: 0,
     castingSpotShare: 0.02,
+    densityGPerCm3: null,
     autoPricePerGram: false,
   };
 
@@ -335,7 +370,6 @@ export function defaultMetalProfile(
         (fineness ?? 0) >= 750 && !/white|біл/i.test(code);
       return {
         ...base,
-        marginPerGram: 1500 * UAH,
         castingFixedPerGram: (yellowOrRose750 ? 100 : 80) * UAH,
         laborRateBasic: 700 * UAH,
         laborRateComplex: 1000 * UAH,
@@ -351,7 +385,6 @@ export function defaultMetalProfile(
     case 'silver':
       return {
         ...base,
-        marginPerGram: 350 * UAH,
         castingFixedPerGram: 30 * UAH,
         laborRateBasic: 250 * UAH,
         laborRateComplex: 450 * UAH,
@@ -361,7 +394,6 @@ export function defaultMetalProfile(
     case 'platinum':
       return {
         ...base,
-        marginPerGram: 1600 * UAH,
         castingFixedPerGram: 80 * UAH,
         laborRateBasic: 1000 * UAH,
         laborRateComplex: 1000 * UAH,
@@ -371,7 +403,6 @@ export function defaultMetalProfile(
     case 'palladium':
       return {
         ...base,
-        marginPerGram: 1800 * UAH,
         castingFixedPerGram: 80 * UAH,
         laborRateBasic: 900 * UAH,
         laborRateComplex: 1400 * UAH,
@@ -381,7 +412,6 @@ export function defaultMetalProfile(
     default:
       return {
         ...base,
-        marginPerGram: 0,
         castingSpotShare: 0,
         castingFixedPerGram: 0,
         laborRateBasic: 250 * UAH,

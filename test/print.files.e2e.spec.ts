@@ -329,6 +329,35 @@ describe('Lab model files (e2e)', () => {
     expect(context.storage.objects.has(kept.storagePath)).toBe(false);
   });
 
+  it('measures a model for the calculator and removes it after a day', async () => {
+    await request(server())
+      .post('/api/print-files')
+      .set('Cookie', customer)
+      .send({ fileName: 'ring.stl', sizeBytes: 684 })
+      .expect(403);
+    const created = await request(server())
+      .post('/api/print-files')
+      .set('Cookie', admin)
+      .send({ fileName: 'ring.stl', sizeBytes: 684 })
+      .expect(201);
+    const { file, storagePath } = created.body as Upload;
+    expect(storagePath).toBe(`calculator/${file.id}.stl`);
+
+    context.storage.put(storagePath, binaryStl(cube(10)));
+    await request(server())
+      .post(`/api/print-files/${file.id}/complete`)
+      .set('Cookie', admin)
+      .expect(200);
+    const measured = await settled(`/api/print-files/${file.id}`, admin);
+    expect(measured.volumeMl).toBeCloseTo(1, 6);
+
+    const files = context.app.get(PrintFilesService);
+    await files.cleanup();
+    expect(context.storage.objects.has(storagePath)).toBe(true);
+    await files.cleanup(new Date(Date.now() + 25 * 60 * 60 * 1000));
+    expect(context.storage.objects.has(storagePath)).toBe(false);
+  });
+
   it('answers 503 while uploads are not set up', async () => {
     context.storage.configured = false;
 

@@ -22,6 +22,7 @@ import {
   ne,
   notExists,
   notInArray,
+  notLike,
   or,
   sql,
 } from 'drizzle-orm';
@@ -59,7 +60,7 @@ import type {
   AdminPrintFileDto,
   AdminPrintFileUploadDto,
   CreatePrintFileDto,
-  CreateProductPrintFileDto,
+  CreateStaffPrintFileDto,
   MeasurePrintFileDto,
   ModelFileDownloadDto,
   PrintFileDownloadDto,
@@ -99,8 +100,14 @@ const CLOSED_ORDER_STATUSES: OrderStatus[] = [
   'refunded',
 ];
 
+/** Staff files for the price calculator have no owner. */
 type Owner =
-  { customerId: string } | { productId: string } | { orderId: string };
+  | { customerId: string }
+  | { productId: string }
+  | { orderId: string }
+  | Record<never, never>;
+
+const CALCULATOR_FOLDER = 'calculator';
 
 @Injectable()
 export class PrintFilesService {
@@ -124,10 +131,17 @@ export class PrintFilesService {
     return { ...upload, file: toPrintFile(upload.file) };
   }
 
-  async createForProduct(
-    dto: CreateProductPrintFileDto,
+  /** The model of a Lab product, or one to measure for the calculator. */
+  async createForStaff(
+    dto: CreateStaffPrintFileDto,
   ): Promise<AdminPrintFileUploadDto> {
     this.assertConfigured();
+
+    if (!dto.productId) {
+      const upload = await this.createUpload({}, dto);
+      return { ...upload, file: toAdminPrintFile(upload.file) };
+    }
+
     const [product] = await this.db
       .select({ store: products.store })
       .from(products)
@@ -300,7 +314,7 @@ export class PrintFilesService {
 
     if (source) {
       throw new ConflictException(
-        'The model is the source file of an open custom request',
+        'The model is part of an open custom request',
       );
     }
 
@@ -373,7 +387,7 @@ export class PrintFilesService {
 
   /**
    * Deletes abandoned uploads (24 hours), customer files after 30 days,
-   * and files whose owner was deleted; marks stalled analyses as failed.
+   * calculator files after 24 hours, and files whose owner was deleted; marks stalled analyses as failed.
    * Customer files stay while a print request or a Gripr Lab custom request
    * needs them: until 30 days after the request (or its order) was last
    * active.
@@ -448,6 +462,13 @@ export class PrintFilesService {
             isNull(printFiles.customerId),
             isNull(printFiles.productId),
             isNull(printFiles.orderId),
+            or(
+              notLike(printFiles.storagePath, `${CALCULATOR_FOLDER}/%`),
+              lt(
+                printFiles.createdAt,
+                new Date(now.getTime() - ABANDONED_UPLOAD_MS),
+              ),
+            ),
           ),
         ),
       );
@@ -467,8 +488,8 @@ export class PrintFilesService {
   }
 
   /**
-   * Gripr Lab custom requests (or their proposals) that start from the file
-   * and are open, accepted into an order that is not closed, or, with
+   * Custom requests with the file, and Gripr Lab requests (or their
+   * proposals) that start from it, that are open, accepted into an order that is not closed, or, with
    * `activeSince`, were active since then.
    */
   private customRequestUses(fileId: SQL, activeSince?: Date) {
@@ -485,6 +506,7 @@ export class PrintFilesService {
           or(
             sql`${customRequests.labSpecification}->'sourceFile'->>'id' = ${fileId}::text`,
             sql`${customProposals.labSpecification}->'sourceFile'->>'id' = ${fileId}::text`,
+            sql`${customRequests.modelFiles} @> jsonb_build_array(jsonb_build_object('id', ${fileId}::text))`,
           ),
           or(
             inArray(customRequests.status, OPEN_CUSTOM_REQUEST_STATUSES),
@@ -522,7 +544,9 @@ export class PrintFilesService {
         ? `customers/${owner.customerId}/${id}.${extension}`
         : 'productId' in owner
           ? `products/${owner.productId}/${id}.${extension}`
-          : `deliverables/${owner.orderId}/${id}.${extension}`;
+          : 'orderId' in owner
+            ? `deliverables/${owner.orderId}/${id}.${extension}`
+            : `${CALCULATOR_FOLDER}/${id}.${extension}`;
     const upload = await this.storage.createUploadUrl(storagePath);
     const [file] = await this.db
       .insert(printFiles)

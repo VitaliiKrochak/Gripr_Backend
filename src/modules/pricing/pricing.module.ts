@@ -6,6 +6,6 @@ import { ProductPricingService } from './product.pricing.service';
 @Module({
   controllers: [AdminPricingController],
   providers: [PricingService, ProductPricingService],
-  exports: [ProductPricingService],
+  exports: [PricingService, ProductPricingService],
 })
 export class PricingModule {}

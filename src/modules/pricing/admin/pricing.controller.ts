@@ -30,6 +30,10 @@ import {
 } from '../dto/pricing.calculation.dto';
 import { PricingMetalDto } from '../dto/pricing.metal.dto';
 import {
+  MetalValuationDto,
+  ValueMetalDto,
+} from '../dto/pricing.metal.payment.dto';
+import {
   MetalPricingProfileDto,
   PricingSettingsDto,
 } from '../dto/pricing.settings.dto';
@@ -129,6 +133,14 @@ export class AdminPricingController {
   @ApiOkResponse({ type: PriceCalculationDto })
   calculate(@Body() dto: CalculatePriceDto): Promise<PriceCalculationDto> {
     return this.pricing.calculate(dto);
+  }
+
+  @Post('metal-value')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Value a customer's metal at the present rates" })
+  @ApiOkResponse({ type: MetalValuationDto })
+  valueMetal(@Body() dto: ValueMetalDto): Promise<MetalValuationDto> {
+    return this.pricing.metalValue(dto.rows);
   }
 
   @Post('product-preview')

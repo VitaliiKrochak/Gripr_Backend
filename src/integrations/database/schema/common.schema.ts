@@ -1,6 +1,6 @@
 import { pgSchema, text, timestamp } from 'drizzle-orm/pg-core';
 import type { PrintFinish } from '../../../modules/prints/print.settings';
-import type { JewelryProductType } from './catalog.schema';
+import type { JewelryProductType, MetalFamily } from './catalog.schema';
 
 /**
  * Application tables live outside `public` so the Supabase Data API, which
@@ -138,4 +138,26 @@ export interface LabSpecification {
   /** The customer's file to start from or fix (a Lab model file). */
   sourceFile: { id: string; name: string } | null;
   comments: string | null;
+}
+
+/** A customer's model file of a jewelry request; `name` is a snapshot. */
+export interface RequestModelFile {
+  id: string;
+  name: string;
+}
+
+/** `payment`: instead of money; `piece`: make the piece from it. */
+export const METAL_OFFER_USES = ['payment', 'piece', 'advice'] as const;
+export type MetalOfferUse = (typeof METAL_OFFER_USES)[number];
+
+/** Metal the customer has, as they describe it; staff weigh and test it. */
+export interface MetalOffer {
+  use: MetalOfferUse;
+  items: Array<{
+    family: MetalFamily;
+    /** Parts per thousand; `null` when unknown. */
+    fineness: number | null;
+    weightGrams: number | null;
+    description: string | null;
+  }>;
 }

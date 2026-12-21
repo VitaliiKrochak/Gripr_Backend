@@ -2,6 +2,8 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsIn,
@@ -19,7 +21,10 @@ import {
 import {
   CUSTOM_REQUEST_SOURCES,
   CUSTOM_REQUEST_STATUSES,
+  METAL_FAMILIES,
+  METAL_OFFER_USES,
   MODEL_DELIVERABLES,
+  PRINT_FILE_STATUSES,
   PRODUCT_TYPES,
   PROPOSAL_STATUSES,
   REQUEST_IMAGE_TOPICS,
@@ -28,7 +33,10 @@ import {
 import type {
   CustomRequestSource,
   CustomRequestStatus,
+  MetalFamily,
+  MetalOfferUse,
   ModelDeliverable,
+  PrintFileStatus,
   ProductType,
   ProposalStatus,
   RequestImageTopic,
@@ -44,6 +52,9 @@ import { JewelrySpecificationDto } from '../../shared/specification/jewelry.spec
 import { SpecificationChoiceDto } from '../../shared/specification/jewelry.specification.dto';
 import { ImageDto } from '../catalog/dto/collection.dto';
 import { RevisionTermsDto } from '../orders/dto/order.dto';
+import { PrintSizeDto } from '../prints/dto/product.print.dto';
+import { MESH_WARNINGS } from '../prints/mesh/mesh.analysis';
+import type { MeshWarning } from '../prints/mesh/mesh.analysis';
 import { PRINT_FINISHES } from '../prints/print.settings';
 import type { PrintFinish } from '../prints/print.settings';
 import { OrderContactDto } from '../orders/dto/checkout.dto';
@@ -145,6 +156,66 @@ export class RequestCoverDto {
   alt: string | null;
 }
 
+export class MetalOfferItemDto {
+  @ApiProperty({ enum: METAL_FAMILIES })
+  @IsIn(METAL_FAMILIES)
+  family: MetalFamily;
+
+  /** Parts per thousand, e.g. 585; `null` when unknown. */
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(1000)
+  fineness: number | null = null;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0.01)
+  @Max(10_000)
+  weightGrams: number | null = null;
+
+  /** What it is, e.g. two old rings. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  description: string | null = null;
+}
+
+/** Metal the customer has, as they describe it; staff weigh and test it. */
+export class MetalOfferDto {
+  /** `payment`: instead of money; `piece`: make the piece from it. */
+  @ApiProperty({ enum: METAL_OFFER_USES })
+  @IsIn(METAL_OFFER_USES)
+  use: MetalOfferUse;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => MetalOfferItemDto)
+  items: MetalOfferItemDto[];
+}
+
+export class RequestModelFileDto {
+  id: string;
+  name: string;
+}
+
+/** Model file with its measurements; read it with `GET /print-files/:id`. */
+export class AdminRequestModelFileDto extends RequestModelFileDto {
+  /** `null` when the file was deleted. */
+  @ApiProperty({ enum: PRINT_FILE_STATUSES, nullable: true })
+  status: PrintFileStatus | null;
+  error: string | null;
+  sizeBytes: number | null;
+  /** Volume in ml, the same as cm³. */
+  volumeMl: number | null;
+  sizeMm: PrintSizeDto | null;
+  isWatertight: boolean | null;
+  @ApiProperty({ enum: MESH_WARNINGS, isArray: true })
+  warnings: MeshWarning[];
+}
+
 export class CreateCustomRequestDto extends RequestContactDto {
   /** Store the request is for; defaults to `gripr`. */
   @IsOptional()
@@ -188,6 +259,23 @@ export class CreateCustomRequestDto extends RequestContactDto {
   @IsInt()
   @Min(0)
   budgetMax?: number;
+
+  /**
+   * Gripr: the customer's own model files, uploaded with
+   * `POST /customers/me/print-files`.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  modelFileIds?: string[];
+
+  /** Gripr: metal the customer wants to pay with or use for the piece. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => MetalOfferDto)
+  metalOffer?: MetalOfferDto;
 
   /** Free-text metal wish from the legacy form. */
   @IsOptional()
@@ -301,6 +389,11 @@ export class CustomRequestDto extends RequestContactDetailsDto {
   /** The first image of the piece, else the first image. */
   @ApiProperty({ type: RequestCoverDto, nullable: true })
   coverImage: RequestCoverDto | null;
+  /** Gripr: the customer's model files. */
+  modelFiles: RequestModelFileDto[];
+  /** Gripr: metal the customer has. */
+  @ApiProperty({ type: MetalOfferDto, nullable: true })
+  metalOffer: MetalOfferDto | null;
   budgetMin: number | null;
   budgetMax: number | null;
   desiredMetal: string | null;
@@ -342,6 +435,8 @@ export class CustomRequestCustomerDto {
 }
 
 export class AdminCustomRequestDto extends CustomRequestDto {
+  @ApiProperty({ type: [AdminRequestModelFileDto] })
+  declare modelFiles: AdminRequestModelFileDto[];
   adminNote: string | null;
   customer: CustomRequestCustomerDto;
 }
